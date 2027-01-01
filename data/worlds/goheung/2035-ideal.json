@@ -1,0 +1,635 @@
+{
+  "worldId": "goheung_2035_ideal",
+  "regionId": "goheung",
+  "year": 2035,
+  "versionMode": "ideal",
+  "worldDataStatus": "human_temporary",
+  "worldDataBadge": {
+    "en": "Temporary Human-Authored Values",
+    "ko": "사람이 쓴 임시값"
+  },
+  "worldDataNote": {
+    "en": "These 2035 Goheung village values (products, prices, facilities, and rationale) are temporary human-authored values and will be replaced by Gemini world generation in the next stage.",
+    "ko": "현재 2035년 고흥 마을 데이터(제품·가격·시설·예측 이유)는 사람이 작성한 임시값이며, 다음 단계에서 Gemini가 생성한 결과로 바뀔 예정입니다."
+  },
+  "isPost2027Prediction": true,
+  "predictionBanner": {
+    "en": "Post-2027 scenes are AI predictions",
+    "ko": "2027년 이후는 AI의 예측입니다"
+  },
+  "predictionReasons": {
+    "headline": {
+      "en": "Why 2035 Goheung is predicted this way",
+      "ko": "2035년 고흥의 하루를 이렇게 예측한 이유"
+    },
+    "points": [
+      {
+        "en": "Commercial AI tractors launched in Korea by early 2027 (Fact — Daedong AI Tractor); by 2035 in the Ideal version, shared village co-op machines make small-plot morning farming affordable without owning heavy equipment (Assumption).",
+        "ko": "국내 AI 자율 트랙터는 이미 출시되었으며(사실 — 대동 AI 트랙터), 2035년 이상 버전에서는 마을 공동 이용 단가가 낮아져 귀촌 1인 가구도 밭갈이에 부담 없이 쓴다고 보았습니다(가정)."
+      },
+      {
+        "en": "Goheung already operates 4 drone delivery hubs and 15 delivery points (Fact), and nearby Gwangju plans unmanned robotaxi operation from 2028 (Plan); extending affordable on-demand shuttles and drones across Goheung-eup by 2035 is an Assumption.",
+        "ko": "고흥은 이미 드론 배송 거점 4곳·배달점 15곳을 운영 중이고(사실), 인근 광주는 2028년 무인 로보택시 전환을 계획하고 있어(계획), 2035년 고흥읍 일상 이동·배달 보급을 가정했습니다(가정)."
+      },
+      {
+        "en": "First consumer home helper robots began shipping in early 2027 at $499/month (Fact) alongside sleep biosignal smartwatches (Fact); in the Ideal version, unit costs fall enough to support everyday rural chores and night safety (Assumption).",
+        "ko": "월 499달러 가정용 로봇 첫 배송(사실)과 수면 생체신호 시계(사실)가 이미 등장했으며, 2035년 이상 버전에서는 가격이 충분히 내려가 집안일과 밤 시간 안전 보조에 쓰인다고 가정했습니다(가정)."
+      },
+      {
+        "en": "Technology does not live in place of people: the resident chooses what to do, inspects the field, meets neighbors, and in night emergencies receives non-diagnostic 119 / hospital handover support.",
+        "ko": "로봇이 사람 대신 사는 마을이 아니라 사람이 기술을 쓰며 살아가는 마을을 전제로 하며, 아픈 상황에서도 병을 진단하지 않고 119·당직 의료진(가상 연결) 및 응급실 인계 과정만 돕습니다."
+      }
+    ]
+  },
+  "arrivalIntro": {
+    "headline": {
+      "en": "Your first morning in Goheung, 2035 — after leaving the city.",
+      "ko": "도시를 떠나 2035년 고흥에 온 첫날 아침입니다."
+    },
+    "body": {
+      "en": "You live in a small house beside a quiet lane and field in Goheung-eup. Choose how to start your morning or ask the village AI a question.",
+      "ko": "고흥읍 조용한 골목과 밭 옆의 작은 집에서 하루가 시작됩니다. 오늘 아침 할 일을 고르거나 마을 AI에게 직접 물어보세요."
+    }
+  },
+  "monthlyLivingCost": {
+    "amountKrw": 890000,
+    "basis": "assumption",
+    "note": {
+      "en": "Estimated 2035 Ideal rural monthly living cost including housing, utilities, and shared village AI mobility/farming access (Assumption).",
+      "ko": "2035년 이상 버전 기준 한 달 생활비 추정치 — 주거·광열비 및 마을 공유 모빌리티·농기계·돌봄 구독 포함 (가정)"
+    }
+  },
+  "products": [
+    {
+      "id": "autonomous_tractor",
+      "name": {
+        "en": "Autonomous Farm Machine",
+        "ko": "자율 농기계"
+      },
+      "modelShape": "farm_tractor",
+      "glbAsset": "/models/farm_machine.glb",
+      "canDo": [
+        {
+          "actionId": "till_field",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Till furrows autonomously within the field",
+            "ko": "밭 안에서 스스로 이랑 갈기 (밭 갈기)"
+          }
+        },
+        {
+          "actionId": "report_field_status",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Check soil moisture and report field status",
+            "ko": "토양 수분·밭 상태 알리기"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "transport_person",
+          "label": {
+            "en": "Transporting or carrying a person",
+            "ko": "사람 이송"
+          }
+        },
+        {
+          "code": "leave_farmland",
+          "label": {
+            "en": "Driving outside designated farmland onto town roads",
+            "ko": "밭 밖으로 나가기"
+          }
+        }
+      ],
+      "movementDomain": "farmland_only",
+      "speedKmh": {
+        "value": 7.2,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Steady furrow tilling speed 7.2 km/h (2.0 m/s) inside farmland (Assumption).",
+          "ko": "밭 내부 정밀 경운 속도 시속 7.2km (초속 2.0m, 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 1200,
+          "perKmKrw": 400,
+          "monthlyReferenceNote": {
+            "en": "Commercial AI tractors launched by early 2027 (Fact); 2035 village co-op shared fee (1,200 KRW + 400 KRW/km) is an Assumption.",
+            "ko": "대동 AI 트랙터 출시(사실), 2035년 이상 버전 마을 공동 이용료(기본 1,200원 + km당 400원, 가정)"
+          },
+          "basis": "assumption",
+          "source": {
+            "title": {
+              "en": "ZDNet Korea — Daedong AI Tractor launch",
+              "ko": "지디넷코리아 — 대동 AI 트랙터 출시"
+            },
+            "url": "https://zdnet.co.kr/view/?no=20260901163238"
+          }
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "AI autonomous tractor launched commercially in Korea (Fact).",
+          "ko": "대동 AI 트랙터 출시 (사실)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "Low-cost shared co-op access per household plot in Goheung by 2035 is an Assumption.",
+          "ko": "2035년 고흥 마을 단위 저비용 공동 이용 보급은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "ZDNet Korea — Daedong AI Tractor launch",
+              "ko": "지디넷코리아 — 대동 AI 트랙터 출시"
+            },
+            "url": "https://zdnet.co.kr/view/?no=20260901163238"
+          }
+        ]
+      }
+    },
+    {
+      "id": "autonomous_car",
+      "name": {
+        "en": "Autonomous Vehicle",
+        "ko": "무인차"
+      },
+      "modelShape": "rounded_pod",
+      "glbAsset": "/models/autonomous_car.glb",
+      "canDo": [
+        {
+          "actionId": "pickup_at_home",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Come to the front of my house along town roads when called",
+            "ko": "부르면 도로를 따라 집 앞으로 오기"
+          }
+        },
+        {
+          "actionId": "transport_to_hospital",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Transport an ambulatory resident along roads to Goheung General Hospital",
+            "ko": "도로를 따라 고흥종합병원까지 이동"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "off_road_driving",
+          "label": {
+            "en": "Places without drivable roads",
+            "ko": "길이 없는 곳 주행"
+          }
+        },
+        {
+          "code": "enter_building_or_driveway",
+          "label": {
+            "en": "Passing through buildings or entering indoors",
+            "ko": "건물 통과 및 실내 진입"
+          }
+        },
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical diagnosis",
+            "ko": "병명 진단"
+          }
+        }
+      ],
+      "movementDomain": "road_network_only",
+      "speedKmh": {
+        "value": 36.0,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Safe town road cruising speed 36 km/h (10 m/s, Assumption).",
+          "ko": "읍내 도로 안전 주행 평균 시속 36km (초속 10m, 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 1200,
+          "perKmKrw": 250,
+          "monthlyReferenceNote": {
+            "en": "2035 Ideal shared rural shuttle fare (1,200 KRW base + 250 KRW/km, Assumption).",
+            "ko": "2035년 이상 버전 농어촌 공유 무인차 요금(기본 1,200원 + km당 250원, 가정)"
+          },
+          "basis": "assumption",
+          "source": null
+        }
+      },
+      "availability": {
+        "availableFromYear": 2028,
+        "yearBasis": "plan",
+        "yearNote": {
+          "en": "2027 pilot in Gwangju, transitioning to unmanned robotaxi from 2028 (Plan — Gwangju).",
+          "ko": "올해 광주 실증 후 2028년부터 로보택시 전환 계획 (계획 — 광주)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "2028 is Gwangju's plan; everyday village availability in Goheung by 2035 is an Assumption.",
+          "ko": "2028년은 광주의 계획이며, 고흥에서 일상적으로 쓸 수 있다는 점은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "Rapportian — Gwangju autonomous pilot & 2028 robotaxi plan",
+              "ko": "라포르시안 — 올해 광주 실증, 2028년부터 로보택시 전환 계획"
+            },
+            "url": "https://www.rapportian.com/news/articleView.html?idxno=243804"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delivery_drone",
+      "name": {
+        "en": "Delivery Drone",
+        "ko": "드론"
+      },
+      "modelShape": "quad_rotor",
+      "glbAsset": "/models/drone.glb",
+      "canDo": [
+        {
+          "actionId": "deliver_daily_parcel",
+          "essentialForDeparture": false,
+          "label": {
+            "en": "Deliver small daily goods, seeds, or medicine by air to my yard",
+            "ko": "작은 생필품·모종·약품을 집 앞 진입로로 배송"
+          }
+        },
+        {
+          "actionId": "deliver_relief_kit",
+          "essentialForDeparture": false,
+          "label": {
+            "en": "Deliver optional warming blanket & relief supplies",
+            "ko": "보온 담요·구호 물품 항공 배송 (선택 보조)"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "transport_person",
+          "label": {
+            "en": "Transporting a person",
+            "ko": "사람 이송"
+          }
+        },
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical diagnosis",
+            "ko": "병명 진단"
+          }
+        }
+      ],
+      "movementDomain": "airspace_avoiding_buildings",
+      "speedKmh": {
+        "value": 54.0,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Cruise flight speed 54 km/h (15 m/s) + 15s pad clearance (Assumption).",
+          "ko": "순항 시속 54km (초속 15m) 및 이착륙 안전 기동 15초 (가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 700,
+          "perKmKrw": 180,
+          "monthlyReferenceNote": {
+            "en": "2035 Ideal public drone delivery fee (700 KRW base + 180 KRW/km, Assumption).",
+            "ko": "2035년 이상 버전 공공 드론 배송료(기본 700원 + km당 180원, 가정)"
+          },
+          "basis": "assumption",
+          "source": null
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "Goheung already operates 4 drone delivery hubs and 15 delivery points (Fact).",
+          "ko": "고흥에서 드론 배송 거점 4곳·배달점 15곳 운영 중 (사실)"
+        },
+        "regionalBasis": "fact",
+        "regionalNote": {
+          "en": "Drone delivery hubs are verified in Goheung (Fact); doorstep yard automation by 2035 is an Assumption.",
+          "ko": "고흥 드론 배송 거점 운영(사실), 2035년 집 앞 상시 자동 배달은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "NBN News — Goheung operates 4 drone delivery hubs and 15 spots",
+              "ko": "내외경제TV — 고흥 드론 배송 거점 4곳, 배달점 15곳 운영"
+            },
+            "url": "http://www.nbnnews.co.kr/news/articleView.html?idxno=1024870"
+          }
+        ]
+      }
+    },
+    {
+      "id": "home_robot",
+      "name": {
+        "en": "Home Helper Robot",
+        "ko": "가정용 로봇"
+      },
+      "modelShape": "biped_capsule",
+      "glbAsset": "/models/home_robot.glb",
+      "canDo": [
+        {
+          "actionId": "open_door",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Open the front door and prepare porch items",
+            "ko": "현관문 열기 및 마당 출입 준비"
+          }
+        },
+        {
+          "actionId": "carry_items",
+          "essentialForDeparture": false,
+          "label": {
+            "en": "Move and tidy boxes, tools, or delivered parcels between porch and driveway",
+            "ko": "마당·진입로의 물건과 도구 옮기고 정리하기"
+          }
+        },
+        {
+          "actionId": "assist_walking",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Support an ambulatory person from indoors through the door to the driveway",
+            "ko": "부축 보행 보조 (집 안 → 현관문 → 진입로)"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical treatment or diagnosis",
+            "ko": "진료 및 병명 진단"
+          }
+        },
+        {
+          "code": "lift_person",
+          "label": {
+            "en": "Lifting a person who cannot stand",
+            "ko": "사람 들기"
+          }
+        },
+        {
+          "code": "lift_person_on_stairs",
+          "label": {
+            "en": "Carrying a person on stairs",
+            "ko": "계단에서 사람 들기"
+          }
+        },
+        {
+          "code": "leave_home_driveway_zone",
+          "label": {
+            "en": "Leaving the resident's house, door, and driveway",
+            "ko": "집 안·현관·진입로 밖으로 나가기"
+          }
+        }
+      ],
+      "movementDomain": "resident_home_and_driveway_only",
+      "speedKmh": {
+        "value": 3.6,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Safe indoor/yard helper walking speed 3.6 km/h (1.0 m/s, Assumption).",
+          "ko": "실내·마당·진입로 보조 속도 시속 3.6km (초속 1.0m, 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 300,
+          "perKmKrw": 0,
+          "monthlyReferenceNote": {
+            "en": "First deliveries in early 2027 at $499/month (Fact); 2035 Ideal per-task cost of 300 KRW is an Assumption.",
+            "ko": "2027년 초 첫 배송 월 499달러(사실), 2035년 이상 버전 1회 작업 비용 300원(가정)"
+          },
+          "basis": "assumption",
+          "source": {
+            "title": {
+              "en": "Robot News — 1X NEO first delivery at $499/month",
+              "ko": "로봇신문 — 1X NEO 첫 배송 시작, 월 499달러"
+            },
+            "url": "https://www.irobotnews.com/news/articleView.html?idxno=50353"
+          }
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "First consumer home robot deliveries started in early 2027 at $499/month (Fact).",
+          "ko": "1X NEO 첫 배송 시작, 월 499달러 (사실)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "Affordable household adoption in Goheung by 2035 is an Assumption.",
+          "ko": "2035년 고흥 가정 보급은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "Robot News — 1X NEO first delivery at $499/month",
+              "ko": "로봇신문 — 1X NEO 첫 배송 시작, 월 499달러"
+            },
+            "url": "https://www.irobotnews.com/news/articleView.html?idxno=50353"
+          }
+        ]
+      }
+    },
+    {
+      "id": "health_watch",
+      "name": {
+        "en": "Health Watch",
+        "ko": "건강 시계"
+      },
+      "modelShape": "wrist_ring",
+      "glbAsset": null,
+      "canDo": [
+        {
+          "actionId": "detect_vital_anomaly",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Notice body-state changes and alert Village AI",
+            "ko": "몸 상태 변화 알림"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Diagnosing diseases",
+            "ko": "진단"
+          }
+        },
+        {
+          "code": "physical_transport",
+          "label": {
+            "en": "Moving people or items",
+            "ko": "사람·물건 이동"
+          }
+        }
+      ],
+      "movementDomain": "stationary_wearable",
+      "speedKmh": {
+        "value": 0,
+        "basis": "fact",
+        "source": null,
+        "note": {
+          "en": "Worn on wrist; alert signal takes 5s (Assumption).",
+          "ko": "손목 착용 기기 (알림 전송 5초는 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 0,
+          "perKmKrw": 0,
+          "monthlyReferenceNote": {
+            "en": "Consumer smartwatch shipping in 2027 (Fact); 0 KRW per-alert fee in 2035 Ideal is an Assumption.",
+            "ko": "2027년 상용화(사실), 2035년 이상 버전 알림 추가 비용 0원(가정)"
+          },
+          "basis": "assumption",
+          "source": null
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "Sleep biosignal analysis shipping on smartwatches in early 2027 (Fact).",
+          "ko": "갤럭시 워치 수면 중 생체 신호 분석 상용화 (사실)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "Automatic link with Goheung Village AI in 2035 is an Assumption.",
+          "ko": "2035년 고흥 마을 AI 연동은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "Newsis — Smartwatch sleep biosignal analysis",
+              "ko": "뉴시스 — 갤럭시 워치의 수면 중 생체 신호 분석"
+            },
+            "url": "https://www.newsis.com/view/NISX20260709_0003702892"
+          }
+        ]
+      }
+    }
+  ],
+  "facilities": [
+    {
+      "id": "farmland_goheung_01",
+      "kind": "farmland",
+      "name": {
+        "en": "Village Farmland Beside My Home",
+        "ko": "내 집 옆 마을 밭"
+      },
+      "basis": "fact",
+      "note": {
+        "en": "Located inside verified OpenStreetMap farmland polygon (way/1111904528) in Goheung-eup; shared AI tractor dock assumed in 2035.",
+        "ko": "고흥읍 OpenStreetMap 실제 농지(way/1111904528) 위치를 사용하며, 2035년 자율 농기계 공동 작업은 가정입니다."
+      }
+    },
+    {
+      "id": "poi_goheung_traditional_market",
+      "kind": "market",
+      "name": {
+        "en": "Goheung Traditional Market",
+        "ko": "고흥전통시장"
+      },
+      "basis": "fact",
+      "note": {
+        "en": "Verified retail zone in OpenStreetMap (commercial mart brands excluded).",
+        "ko": "OpenStreetMap에서 확인된 고흥전통시장 구역 (마트 상호 제외)."
+      }
+    },
+    {
+      "id": "poi_goheung_bus_terminal",
+      "kind": "terminal",
+      "name": {
+        "en": "Goheung Bus Terminal & Mobility Hub",
+        "ko": "고흥공용정류장 (모빌리티 거점)"
+      },
+      "basis": "assumption",
+      "note": {
+        "en": "Verified bus terminal in OpenStreetMap; autonomous shuttle standby bay in 2035 is an Assumption.",
+        "ko": "터미널 위치는 OpenStreetMap 사실이며, 2035년 무인차 대기소 겸용은 가정입니다."
+      }
+    },
+    {
+      "id": "poi_goheung_general_hospital",
+      "kind": "hospital",
+      "name": {
+        "en": "Goheung General Hospital (24h ER)",
+        "ko": "고흥종합병원 (24시간 응급실)"
+      },
+      "basis": "fact",
+      "note": {
+        "en": "Designated 24-hour Regional Emergency Medical Institution in Goheung-eup; drone hub pad operation in 2035 is an Assumption.",
+        "ko": "24시간 응급실을 운영하는 지역응급의료기관(사실)이며, 2035년 드론 배송 패드 상시 운영은 가정입니다."
+      }
+    }
+  ],
+  "moments": [
+    {
+      "momentId": "morning",
+      "order": 1,
+      "timeOfDay": "morning",
+      "localClockLabel": "07:30 AM",
+      "title": {
+        "en": "Morning · Working the Field",
+        "ko": "아침 · 일하기"
+      },
+      "prompt": {
+        "en": "Sunlight warms the field beside your house. How will you begin your morning work?",
+        "ko": "집 옆 밭에 아침 햇살이 비칩니다. 오늘 아침 밭일을 어떻게 시작할까요?"
+      },
+      "questionPlaceholder": {
+        "en": "Or ask a question (e.g., Can the drone bring seed trays while the tractor tills?)",
+        "ko": "또는 직접 질문해 보세요 (예: 농기계가 밭을 가는 동안 모종을 드론으로 받을 수 있어?)"
+      },
+      "choices": [
+        {
+          "choiceId": "morning_till_and_inspect",
+          "isDefault": true,
+          "label": {
+            "en": "Let the autonomous farm machine till the field while I walk out to inspect the soil",
+            "ko": "자율 농기계가 밭을 갈게 하고, 나는 밭가에 나가 결과를 살핀다"
+          },
+          "intentSummary": "Have the autonomous farm machine till the field beside my house and report soil status, while I step out from my front yard to the field edge to inspect the freshly tilled rows."
+        },
+        {
+          "choiceId": "morning_prep_with_robot_and_till",
+          "isDefault": false,
+          "label": {
+            "en": "Prepare my porch tools with the home robot, then oversee the autonomous tilling",
+            "ko": "가정용 로봇과 현관 앞 농작업 준비를 마친 뒤 자율 농기계 밭갈이를 살핀다"
+          },
+          "intentSummary": "Have the home helper robot open the door and tidy tools on the porch/driveway while the autonomous farm machine tills the field and reports status, and guide me to the field edge to check."
+        },
+        {
+          "choiceId": "morning_seed_drone_and_till",
+          "isDefault": false,
+          "label": {
+            "en": "Receive morning seedlings by drone at the driveway while the farm machine tills",
+            "ko": "자율 농기계가 밭을 가는 동안 오늘 심을 모종 상자를 드론으로 받는다"
+          },
+          "intentSummary": "Dispatch the autonomous farm machine to till the field and report status, have the delivery drone bring morning seedlings to my driveway, and guide me out to inspect the field."
+        }
+      ]
+    }
+  ]
+}
