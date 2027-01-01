@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Future Rural Korea Simulator API",
-    "description": "Server-authoritative pathfinding, common-clock scheduling, cost/time calculation, collision verification, and Gemini Interactions API Village AI loop.",
-    "version": "0.1.0"
+    "description": "Server-authoritative pathfinding, common-clock scheduling, estimate_action, 119/ambulance/handover rules, collision verification, and Vertex Agent Platform Gemini judgment.",
+    "version": "0.2.0"
   },
   "paths": {
     "/api/health": {
@@ -27,6 +27,7 @@
     "/api/bootstrap": {
       "get": {
         "summary": "Get Bootstrap",
+        "description": "Load map, terrain, products, scenario list, and saved replay ONLY — NEVER calls Gemini.",
         "operationId": "get_bootstrap_api_bootstrap_get",
         "parameters": [
           {
@@ -45,7 +46,7 @@
             "required": false,
             "schema": {
               "type": "string",
-              "default": "goheung_2035_ideal_night_illness",
+              "default": "goheung_2035_ideal_night_a",
               "title": "Scenarioid"
             }
           }
@@ -74,9 +75,51 @@
         }
       }
     },
+    "/api/replay": {
+      "get": {
+        "summary": "Get Saved Replay",
+        "description": "Return the saved verified Gemini run for a scenario without invoking Gemini.",
+        "operationId": "get_saved_replay_api_replay_get",
+        "parameters": [
+          {
+            "name": "scenarioId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "goheung_2035_ideal_night_a",
+              "title": "Scenarioid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/simulate": {
       "post": {
         "summary": "Post Simulate",
+        "description": "Invoked ONLY when the user explicitly clicks 'Run Village AI'.",
         "operationId": "post_simulate_api_simulate_post",
         "requestBody": {
           "content": {
@@ -115,6 +158,68 @@
   },
   "components": {
     "schemas": {
+      "AmbulancePolicy": {
+        "properties": {
+          "originPoiId": {
+            "type": "string",
+            "title": "Originpoiid"
+          },
+          "originRoadNodeId": {
+            "type": "string",
+            "title": "Originroadnodeid"
+          },
+          "originFoundInOsm": {
+            "type": "boolean",
+            "title": "Originfoundinosm"
+          },
+          "originBasis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Originbasis"
+          },
+          "originNote": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "speedKmh": {
+            "type": "number",
+            "title": "Speedkmh"
+          },
+          "speedBasis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Speedbasis"
+          },
+          "stretcherBoardingSeconds": {
+            "type": "number",
+            "title": "Stretcherboardingseconds"
+          },
+          "costKrw": {
+            "type": "integer",
+            "title": "Costkrw"
+          }
+        },
+        "type": "object",
+        "required": [
+          "originPoiId",
+          "originRoadNodeId",
+          "originFoundInOsm",
+          "originBasis",
+          "originNote",
+          "speedKmh",
+          "speedBasis",
+          "stretcherBoardingSeconds",
+          "costKrw"
+        ],
+        "title": "AmbulancePolicy"
+      },
       "BootstrapResponse": {
         "properties": {
           "region": {
@@ -122,6 +227,13 @@
           },
           "scenario": {
             "$ref": "#/components/schemas/ScenarioConfig"
+          },
+          "availableScenarios": {
+            "items": {
+              "$ref": "#/components/schemas/ScenarioSummaryItem"
+            },
+            "type": "array",
+            "title": "Availablescenarios"
           },
           "products": {
             "items": {
@@ -135,12 +247,23 @@
           },
           "terrain": {
             "$ref": "#/components/schemas/TerrainData"
+          },
+          "savedReplay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SimulationResponse"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
         "required": [
           "region",
           "scenario",
+          "availableScenarios",
           "products",
           "map",
           "terrain"
@@ -220,6 +343,28 @@
         ],
         "title": "BuildingBox"
       },
+      "CarStandbyCondition": {
+        "properties": {
+          "roadNodeId": {
+            "type": "string",
+            "title": "Roadnodeid"
+          },
+          "label": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "isFartherOutpost": {
+            "type": "boolean",
+            "title": "Isfartheroutpost"
+          }
+        },
+        "type": "object",
+        "required": [
+          "roadNodeId",
+          "label",
+          "isFartherOutpost"
+        ],
+        "title": "CarStandbyCondition"
+      },
       "CostModeSpec": {
         "properties": {
           "perUseKrw": {
@@ -262,6 +407,69 @@
         ],
         "title": "CostModeSpec"
       },
+      "DecisionLogEntry": {
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
+          },
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "commonClockSec": {
+            "type": "number",
+            "title": "Commonclocksec"
+          },
+          "entryType": {
+            "type": "string",
+            "enum": [
+              "estimate",
+              "accepted",
+              "rejected"
+            ],
+            "title": "Entrytype"
+          },
+          "toolName": {
+            "type": "string",
+            "title": "Toolname"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail"
+          },
+          "isRedecisionAfterRejection": {
+            "type": "boolean",
+            "title": "Isredecisionafterrejection",
+            "default": false
+          },
+          "linkedStepIndex": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linkedstepindex"
+          }
+        },
+        "type": "object",
+        "required": [
+          "seq",
+          "turn",
+          "commonClockSec",
+          "entryType",
+          "toolName",
+          "summary",
+          "detail"
+        ],
+        "title": "DecisionLogEntry"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -275,15 +483,51 @@
         "type": "object",
         "title": "HTTPValidationError"
       },
+      "HandoverPolicy": {
+        "properties": {
+          "preNotifiedSeconds": {
+            "type": "number",
+            "title": "Prenotifiedseconds"
+          },
+          "unnotifiedSeconds": {
+            "type": "number",
+            "title": "Unnotifiedseconds"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Basis"
+          },
+          "note": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "preNotifiedSeconds",
+          "unnotifiedSeconds",
+          "basis",
+          "note"
+        ],
+        "title": "HandoverPolicy"
+      },
       "HealthResponse": {
         "properties": {
           "ok": {
             "type": "boolean",
             "title": "Ok"
           },
-          "geminiKeyConfigured": {
+          "geminiConfigured": {
             "type": "boolean",
-            "title": "Geminikeyconfigured"
+            "title": "Geminiconfigured"
+          },
+          "vertexEnterpriseMode": {
+            "type": "boolean",
+            "title": "Vertexenterprisemode"
           },
           "configuredModel": {
             "type": "string",
@@ -293,7 +537,8 @@
         "type": "object",
         "required": [
           "ok",
-          "geminiKeyConfigured",
+          "geminiConfigured",
+          "vertexEnterpriseMode",
           "configuredModel"
         ],
         "title": "HealthResponse"
@@ -793,6 +1038,11 @@
             "type": "string",
             "title": "Actionid"
           },
+          "essentialForDeparture": {
+            "type": "boolean",
+            "title": "Essentialfordeparture",
+            "default": true
+          },
           "label": {
             "$ref": "#/components/schemas/LocalizedText"
           }
@@ -918,6 +1168,26 @@
             "type": "boolean",
             "title": "Nomedicaldiagnosisvalid"
           },
+          "nonEssentialNoDelayValid": {
+            "type": "boolean",
+            "title": "Nonessentialnodelayvalid"
+          },
+          "connected119BeforeMoveValid": {
+            "type": "boolean",
+            "title": "Connected119Beforemovevalid"
+          },
+          "conditionRulesValid": {
+            "type": "boolean",
+            "title": "Conditionrulesvalid"
+          },
+          "handoverSpeedupValid": {
+            "type": "boolean",
+            "title": "Handoverspeedupvalid"
+          },
+          "residentNoOutdoorWaitValid": {
+            "type": "boolean",
+            "title": "Residentnooutdoorwaitvalid"
+          },
           "violations": {
             "items": {
               "type": "string"
@@ -934,6 +1204,11 @@
           "housesOffRoadsValid",
           "commonClockValid",
           "noMedicalDiagnosisValid",
+          "nonEssentialNoDelayValid",
+          "connected119BeforeMoveValid",
+          "conditionRulesValid",
+          "handoverSpeedupValid",
+          "residentNoOutdoorWaitValid",
           "violations"
         ],
         "title": "QaVerificationSummary"
@@ -1069,6 +1344,10 @@
             "type": "integer",
             "title": "Turn"
           },
+          "commonClockSec": {
+            "type": "number",
+            "title": "Commonclocksec"
+          },
           "toolName": {
             "type": "string",
             "title": "Toolname"
@@ -1104,6 +1383,7 @@
         "type": "object",
         "required": [
           "turn",
+          "commonClockSec",
           "toolName",
           "rawArguments",
           "reason"
@@ -1203,11 +1483,50 @@
         ],
         "title": "RoadNode"
       },
+      "ScenarioConditions": {
+        "properties": {
+          "canWalkWithAssist": {
+            "type": "boolean",
+            "title": "Canwalkwithassist"
+          },
+          "mobilitySummary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "droneAllowed": {
+            "type": "boolean",
+            "title": "Droneallowed"
+          },
+          "weatherSummary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "carStandby": {
+            "$ref": "#/components/schemas/CarStandbyCondition"
+          }
+        },
+        "type": "object",
+        "required": [
+          "canWalkWithAssist",
+          "mobilitySummary",
+          "droneAllowed",
+          "weatherSummary",
+          "carStandby"
+        ],
+        "title": "ScenarioConditions"
+      },
       "ScenarioConfig": {
         "properties": {
           "scenarioId": {
             "type": "string",
             "title": "Scenarioid"
+          },
+          "conditionCode": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ],
+            "title": "Conditioncode"
           },
           "regionId": {
             "type": "string",
@@ -1240,6 +1559,9 @@
           "title": {
             "$ref": "#/components/schemas/LocalizedText"
           },
+          "conditionBadge": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
           "isPost2027Prediction": {
             "type": "boolean",
             "title": "Ispost2027Prediction"
@@ -1253,8 +1575,17 @@
           "resident": {
             "$ref": "#/components/schemas/ResidentProfile"
           },
+          "conditions": {
+            "$ref": "#/components/schemas/ScenarioConditions"
+          },
           "hubs": {
             "$ref": "#/components/schemas/ScenarioHubs"
+          },
+          "ambulancePolicy": {
+            "$ref": "#/components/schemas/AmbulancePolicy"
+          },
+          "handoverPolicy": {
+            "$ref": "#/components/schemas/HandoverPolicy"
           },
           "medicalContacts": {
             "items": {
@@ -1271,17 +1602,22 @@
         "type": "object",
         "required": [
           "scenarioId",
+          "conditionCode",
           "regionId",
           "year",
           "versionMode",
           "timeOfDay",
           "localClockLabel",
           "title",
+          "conditionBadge",
           "isPost2027Prediction",
           "predictionBanner",
           "predictionReasons",
           "resident",
+          "conditions",
           "hubs",
+          "ambulancePolicy",
+          "handoverPolicy",
           "medicalContacts",
           "maxGeminiTurns"
         ],
@@ -1318,6 +1654,50 @@
         ],
         "title": "ScenarioHubs"
       },
+      "ScenarioSummaryItem": {
+        "properties": {
+          "scenarioId": {
+            "type": "string",
+            "title": "Scenarioid"
+          },
+          "conditionCode": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ],
+            "title": "Conditioncode"
+          },
+          "conditionBadge": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "mobilitySummary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "weatherSummary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "carStandbyLabel": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "hasSavedReplay": {
+            "type": "boolean",
+            "title": "Hassavedreplay"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scenarioId",
+          "conditionCode",
+          "conditionBadge",
+          "mobilitySummary",
+          "weatherSummary",
+          "carStandbyLabel",
+          "hasSavedReplay"
+        ],
+        "title": "ScenarioSummaryItem"
+      },
       "SimulateRequest": {
         "properties": {
           "regionId": {
@@ -1342,12 +1722,7 @@
           "scenarioId": {
             "type": "string",
             "title": "Scenarioid",
-            "default": "goheung_2035_ideal_night_illness"
-          },
-          "forceReplay": {
-            "type": "boolean",
-            "title": "Forcereplay",
-            "default": false
+            "default": "goheung_2035_ideal_night_a"
           }
         },
         "type": "object",
@@ -1358,6 +1733,15 @@
           "scenarioId": {
             "type": "string",
             "title": "Scenarioid"
+          },
+          "conditionCode": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "C"
+            ],
+            "title": "Conditioncode"
           },
           "regionId": {
             "type": "string",
@@ -1379,13 +1763,43 @@
             "type": "string",
             "enum": [
               "live_gemini",
-              "saved_replay"
+              "saved_gemini_replay",
+              "deterministic_test_fixture"
             ],
             "title": "Executionsource"
+          },
+          "savedFromLiveGemini": {
+            "type": "boolean",
+            "title": "Savedfromlivegemini"
           },
           "modelUsed": {
             "type": "string",
             "title": "Modelused"
+          },
+          "executedAtDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executedatdate"
+          },
+          "executedAtIso": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executedatiso"
+          },
+          "tokenUsage": {
+            "$ref": "#/components/schemas/TokenUsage"
           },
           "fallbackReason": {
             "anyOf": [
@@ -1418,6 +1832,13 @@
             "type": "array",
             "title": "Rejectedattempts"
           },
+          "decisionLog": {
+            "items": {
+              "$ref": "#/components/schemas/DecisionLogEntry"
+            },
+            "type": "array",
+            "title": "Decisionlog"
+          },
           "totalElapsedSeconds": {
             "type": "number",
             "title": "Totalelapsedseconds"
@@ -1426,6 +1847,14 @@
             "type": "integer",
             "title": "Totalcostkrw"
           },
+          "handoverDurationSeconds": {
+            "type": "number",
+            "title": "Handoverdurationseconds"
+          },
+          "onCallPreNotified": {
+            "type": "boolean",
+            "title": "Oncallprenotified"
+          },
           "qaSummary": {
             "$ref": "#/components/schemas/QaVerificationSummary"
           }
@@ -1433,17 +1862,22 @@
         "type": "object",
         "required": [
           "scenarioId",
+          "conditionCode",
           "regionId",
           "year",
           "versionMode",
           "executionSource",
+          "savedFromLiveGemini",
           "modelUsed",
           "incidentSummary",
           "closingMessage",
           "steps",
           "rejectedAttempts",
+          "decisionLog",
           "totalElapsedSeconds",
           "totalCostKrw",
+          "handoverDurationSeconds",
+          "onCallPreNotified",
           "qaSummary"
         ],
         "title": "SimulationResponse"
@@ -1458,7 +1892,9 @@
             "type": "string",
             "enum": [
               "product_action",
-              "medical_contact"
+              "medical_contact",
+              "ambulance_dispatch",
+              "hospital_handover"
             ],
             "title": "Kind"
           },
@@ -1481,6 +1917,32 @@
             "title": "Issimulatedconnection"
           },
           "connectionBadge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalizedText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "assumptionBadge": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fact",
+                  "plan",
+                  "assumption"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assumptionbadge"
+          },
+          "assumptionNote": {
             "anyOf": [
               {
                 "$ref": "#/components/schemas/LocalizedText"
@@ -1705,6 +2167,37 @@
           "resolutionMeters"
         ],
         "title": "TerrainSourceInfo"
+      },
+      "TokenUsage": {
+        "properties": {
+          "inputTokens": {
+            "type": "integer",
+            "title": "Inputtokens",
+            "default": 0
+          },
+          "outputTokens": {
+            "type": "integer",
+            "title": "Outputtokens",
+            "default": 0
+          },
+          "thoughtTokens": {
+            "type": "integer",
+            "title": "Thoughttokens",
+            "default": 0
+          },
+          "totalTokens": {
+            "type": "integer",
+            "title": "Totaltokens",
+            "default": 0
+          },
+          "turnCount": {
+            "type": "integer",
+            "title": "Turncount",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "TokenUsage"
       },
       "ValidationError": {
         "properties": {

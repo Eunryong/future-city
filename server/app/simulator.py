@@ -1,4 +1,4 @@
-"""Deterministic server-side pathfinding, common-clock scheduling, time/cost calculation, and guardrails."""
+"""Deterministic server-side pathfinding, common-clock scheduling, estimate_action, 119/handover rules, and QA."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from .collision import (
     validate_step_capabilities_and_paths,
 )
 from .schemas import (
+    DecisionLogEntry,
+    ExecutionSource,
     HouseItem,
     LocalizedText,
     PoiItem,
@@ -23,6 +25,7 @@ from .schemas import (
     ScenarioConfig,
     SimulationResponse,
     SimulationStep,
+    TokenUsage,
 )
 
 # Forbidden medical diagnostic words/phrases (must never diagnose diseases)
@@ -39,15 +42,20 @@ DIAGNOSIS_PATTERNS = [
     re.compile(r"골절로\s*진단"),
     re.compile(r"병명"),
     re.compile(r"확진"),
-    re.compile(r"\b(stroke|heart\s+attack|myocardial\s+infarction|angina|arrhythmia|sepsis|pneumonia|cerebral\s+hemorrhage)\b", re.I),
-    re.compile(r"\bdiagnos(ed|is)\s+(with|of|as)\b", re.I),
+    re.compile(r"진단명"),
+    re.compile(
+        r"\b(stroke|heart\s+attack|myocardial\s+infarction|angina|arrhythmia|sepsis|pneumonia|cerebral\s+hemorrhage)\b",
+        re.I,
+    ),
+    re.compile(r"\bdiagnos(ed|is)\s+(with|of|as|is)\b", re.I),
 ]
 
 
 def contains_medical_diagnosis(text: str) -> bool:
-    cleaned = text.replace("진단하지 않", "").replace("진단 없이", "")
+    cleaned = text.replace("진단하지 않", "").replace("진단 없이", "").replace("병명 진단 없", "")
     cleaned = re.sub(r"\bwithout\s+diagnos\w+\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bno\s+diagnos\w+\b", "", cleaned, flags=re.I)
+    cleaned = re.sub(r"\bnon-diagnostic\b", "", cleaned, flags=re.I)
     return any(pat.search(cleaned) for pat in DIAGNOSIS_PATTERNS)
 
 
@@ -58,7 +66,6 @@ def sanitize_ai_text(text: str) -> str:
     """
     placeholder = "__EMERGENCY_ONE_ONE_NINE__"
     protected = text.replace("119", placeholder)
-    # Remove standalone numeric measurements or digits invented by the LLM
     protected = re.sub(
         r"\d+(?:[.,]\d+)?\s*(?:분|초|시간|원|달러|킬로미터|미터|km|m|min|mins|minutes|sec|seconds|krw|won|\$)",
         "",
@@ -163,60 +170,31 @@ class SimulationSession:
     closing_message: LocalizedText | None = None
     steps: list[SimulationStep] = field(default_factory=list)
     rejected_attempts: list[RejectedAttempt] = field(default_factory=list)
+    decision_log: list[DecisionLogEntry] = field(default_factory=list)
+    pending_rejection_flag: bool = False
 
-    # World milestones for causal handoffs on the common clock
+    # World milestones on the common clock
     watch_alert_end_sec: float | None = None
+    connected_119: bool = False
+    connected_119_at_sec: float | None = None
+    authorized_transport_mode: str | None = None  # "autonomous_car" | "ambulance_119"
+    on_call_notified: bool = False
+    on_call_completed_at_sec: float | None = None
     door_opened_at_sec: float | None = None
     resident_at_driveway_at_sec: float | None = None
     drone_kit_delivered_at_sec: float | None = None
     car_at_home_at_sec: float | None = None
+    home_departure_at_sec: float | None = None
     resident_at_hospital_at_sec: float | None = None
+    handover_duration_sec: float = 0.0
     completed: bool = False
 
     def __post_init__(self) -> None:
         self.pois_by_id = {p.id: p for p in self.map_data.pois}
         houses_by_id = {h.id: h for h in self.map_data.houses}
         self.resident_house = houses_by_id[self.scenario.resident.houseId]
-
-    def record_rejection(self, turn: int, tool_name: str, raw_args: dict, reason: str) -> dict:
-        safe_args: dict[str, str | int | float | bool | None] = {}
-        for k, v in (raw_args or {}).items():
-            safe_args[str(k)] = v if isinstance(v, (str, int, float, bool)) or v is None else str(v)
-        self.rejected_attempts.append(
-            RejectedAttempt(
-                turn=turn,
-                toolName=tool_name,
-                rawArguments=safe_args,
-                reason=reason,
-            )
-        )
-        return {"accepted": False, "rejectedReason": reason, "commonClockSec": round(self.common_clock_sec, 1)}
-
-    def handle_report_incident(self, turn: int, args: dict) -> dict:
-        en = str(args.get("incident_summary_en") or "").strip()
-        ko = str(args.get("incident_summary_ko") or "").strip()
-        if not en or not ko:
-            return self.record_rejection(
-                turn, "report_incident_scene", args, "Both incident_summary_en and incident_summary_ko are required."
-            )
-        if contains_medical_diagnosis(en) or contains_medical_diagnosis(ko):
-            return self.record_rejection(
-                turn,
-                "report_incident_scene",
-                args,
-                "Do not diagnose or name any disease. Describe only body-state alert signs and assistance needed.",
-            )
-        self.incident_summary = LocalizedText(en=sanitize_ai_text(en), ko=sanitize_ai_text(ko))
-        # Ensure initial wearable vital alert is recorded at t=0s on the common clock if not yet added
-        if self.watch_alert_end_sec is None:
-            self._append_watch_alert_step()
-        return {
-            "accepted": True,
-            "commonClockSec": round(self.common_clock_sec, 1),
-            "watchAlertTriggered": True,
-            "availableProducts": list(self.products_by_id.keys()),
-            "nightHospitalPoiId": self.scenario.hubs.nightHospitalPoiId,
-        }
+        # Watch alert triggers at t=0.0s -> 5.0s automatically as scene starts
+        self._append_watch_alert_step()
 
     def _append_watch_alert_step(self) -> SimulationStep:
         watch = self.products_by_id["health_watch"]
@@ -243,24 +221,457 @@ class SimulationSession:
             toLabel=LocalizedText(en="Goheung Village AI Hub", ko="고흥 마을 AI 관제"),
             path3d=[pt],
             reason=LocalizedText(
-                en="Sleep biosignal shift detected at night; waking Village AI immediately.",
-                ko="심야 수면 중 몸 상태 변화 신호가 감지되어 마을 AI에 즉시 알림을 보냅니다.",
+                en="Sleep biosignal shift detected at night; alerting Village AI.",
+                ko="심야 수면 중 몸 상태 변화 신호가 감지되어 마을 AI에 알림을 보냅니다.",
             ),
             messageToResident=LocalizedText(
-                en="Your watch noticed an unusual body-state change. Connecting Village AI support right away.",
-                ko="시계에서 몸 상태 변화 신호를 확인했습니다. 지금 바로 마을 AI 도움 체계를 연결합니다.",
+                en="Your watch noticed an unusual body-state change. Connecting Village AI support.",
+                ko="시계에서 몸 상태 변화 신호를 확인했습니다. 마을 AI 도움 체계를 시작합니다.",
             ),
         )
         self.steps.append(step)
         self.actor_busy_until["health_watch"] = end_s
         self.watch_alert_end_sec = end_s
-        self.common_clock_sec = max(self.common_clock_sec, end_s)
+        self.common_clock_sec = end_s
         return step
 
-    def handle_contact_medical_help(self, turn: int, args: dict) -> dict:
-        if self.watch_alert_end_sec is None:
-            self._append_watch_alert_step()
+    def _log_decision(
+        self,
+        turn: int,
+        entry_type: str,
+        tool_name: str,
+        summary_en: str,
+        summary_ko: str,
+        detail: str,
+        linked_step_index: int | None = None,
+    ) -> None:
+        is_redecision = False
+        if entry_type == "rejected":
+            self.pending_rejection_flag = True
+        elif entry_type == "accepted":
+            is_redecision = self.pending_rejection_flag
+            self.pending_rejection_flag = False
 
+        self.decision_log.append(
+            DecisionLogEntry(
+                seq=len(self.decision_log) + 1,
+                turn=turn,
+                commonClockSec=round(self.common_clock_sec, 1),
+                entryType=entry_type,  # type: ignore[arg-type]
+                toolName=tool_name,
+                summary=LocalizedText(en=summary_en, ko=summary_ko),
+                detail=detail,
+                isRedecisionAfterRejection=is_redecision,
+                linkedStepIndex=linked_step_index,
+            )
+        )
+
+    def record_rejection(
+        self,
+        turn: int,
+        tool_name: str,
+        raw_args: dict,
+        reason: str,
+        summary_en: str | None = None,
+        summary_ko: str | None = None,
+        extra: dict | None = None,
+    ) -> dict:
+        safe_args: dict[str, str | int | float | bool | None] = {}
+        for k, v in (raw_args or {}).items():
+            safe_args[str(k)] = v if isinstance(v, (str, int, float, bool)) or v is None else str(v)
+        self.rejected_attempts.append(
+            RejectedAttempt(
+                turn=turn,
+                commonClockSec=round(self.common_clock_sec, 1),
+                toolName=tool_name,
+                rawArguments=safe_args,
+                reason=reason,
+            )
+        )
+        target_hint = str(raw_args.get("product_id") or raw_args.get("target") or tool_name)
+        act_hint = str(raw_args.get("action_id") or "")
+        label_pair = f"{target_hint}.{act_hint}".strip(".")
+        self._log_decision(
+            turn=turn,
+            entry_type="rejected",
+            tool_name=tool_name,
+            summary_en=summary_en or f"Rejected {label_pair}",
+            summary_ko=summary_ko or f"행동 거부됨 ({label_pair})",
+            detail=reason,
+        )
+        payload = {
+            "accepted": False,
+            "rejectedReason": reason,
+            "commonClockSec": round(self.common_clock_sec, 1),
+        }
+        if extra:
+            payload.update(extra)
+        return payload
+
+    # --- Baseline hospital departure timing helpers (for [1] non-essential delay guard) ---
+
+    def _assist_walking_duration(self) -> float:
+        robot = self.products_by_id["home_robot"]
+        speed_mps = max(0.5, robot.speedKmh.value / 3.6)
+        path = [
+            list(self.resident_house.interiorPoint),
+            list(self.resident_house.doorPoint),
+            list(self.resident_house.drivewayPolyline[-1]),
+        ]
+        dist = polyline_length_3d(path)
+        door_extra = 8.0 if self.door_opened_at_sec is None else 4.0
+        return round(dist / speed_mps + door_extra + 4.0, 1)
+
+    def _car_pickup_path_and_duration(self) -> tuple[list[list[float]], float, float, int]:
+        car = self.products_by_id["autonomous_car"]
+        speed_mps = max(1.0, car.speedKmh.value / 3.6)
+        standby_rn = self.scenario.conditions.carStandby.roadNodeId
+        path, dist = shortest_road_path(self.map_data, standby_rn, self.resident_house.roadNodeId)
+        dur = round(dist / speed_mps + 8.0, 1)
+        cost = compute_action_cost_krw(car, self.scenario.versionMode, dist)
+        return path, dist, dur, cost
+
+    def _ambulance_legs(self) -> tuple[list[list[float]], float, float, list[list[float]], float, float]:
+        amb = self.scenario.ambulancePolicy
+        speed_mps = max(1.0, amb.speedKmh / 3.6)
+        hospital_poi = self.pois_by_id[self.scenario.hubs.nightHospitalPoiId]
+        p1, d1 = shortest_road_path(self.map_data, amb.originRoadNodeId, self.resident_house.roadNodeId)
+        dur1 = round(d1 / speed_mps + 8.0, 1)
+        p2, d2 = shortest_road_path(self.map_data, self.resident_house.roadNodeId, hospital_poi.roadNodeId)
+        dur2 = round(d2 / speed_mps + amb.stretcherBoardingSeconds, 1)
+        return p1, d1, dur1, p2, d2, dur2
+
+    def compute_baseline_departure_sec(self) -> float:
+        """Earliest home-to-hospital departure timestamp without adding new non-essential actions."""
+        if self.home_departure_at_sec is not None:
+            return self.home_departure_at_sec
+
+        if self.scenario.conditions.canWalkWithAssist:
+            if self.car_at_home_at_sec is not None:
+                car_arr = self.car_at_home_at_sec
+            else:
+                _, _, car_dur, _ = self._car_pickup_path_and_duration()
+                car_start = max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0))
+                car_arr = round(car_start + car_dur, 1)
+
+            if self.resident_at_driveway_at_sec is not None:
+                res_ready = self.resident_at_driveway_at_sec
+            else:
+                robot_free = max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0))
+                res_ready = round(robot_free + self._assist_walking_duration(), 1)
+            return round(max(car_arr, res_ready), 1)
+        else:
+            # Non-ambulatory: 119 ambulance arrival at home
+            _, _, dur1, _, _, _ = self._ambulance_legs()
+            c119_dur = next(c.durationSeconds for c in self.scenario.medicalContacts if c.targetId == "119")
+            amb_start = self.common_clock_sec + (0.0 if self.connected_119 else c119_dur)
+            return round(amb_start + dur1, 1)
+
+    def _drone_path_and_timing(self) -> tuple[list[list[float]], float, float, int]:
+        drone = self.products_by_id["delivery_drone"]
+        hub_poi = self.pois_by_id[self.scenario.hubs.droneHubPoiId]
+        door = self.resident_house.doorPoint
+        road_pt = self.resident_house.drivewayPolyline[-1]
+        drop_spot = [
+            round((door[0] + road_pt[0]) * 0.5, 2),
+            round((door[1] + road_pt[1]) * 0.5, 2),
+            round((door[2] + road_pt[2]) * 0.5, 2),
+        ]
+        path, dist = compute_drone_flight_path(self.map_data, hub_poi.dronePadPoint, drop_spot)
+        speed_mps = max(1.0, drone.speedKmh.value / 3.6)
+        dur = round(dist / speed_mps + 15.0, 1)
+        cost = compute_action_cost_krw(drone, self.scenario.versionMode, dist)
+        return path, dist, dur, cost
+
+    # --- Tool 1: report_incident_scene ---
+
+    def handle_report_incident(self, turn: int, args: dict) -> dict:
+        en = str(args.get("incident_summary_en") or "").strip()
+        ko = str(args.get("incident_summary_ko") or "").strip()
+        if not en or not ko:
+            return self.record_rejection(
+                turn,
+                "report_incident_scene",
+                args,
+                "Both incident_summary_en and incident_summary_ko are required.",
+            )
+        if contains_medical_diagnosis(en) or contains_medical_diagnosis(ko):
+            return self.record_rejection(
+                turn,
+                "report_incident_scene",
+                args,
+                "Do not diagnose or name any disease. Describe only observable body-state alerts and assistance.",
+            )
+        self.incident_summary = LocalizedText(en=sanitize_ai_text(en), ko=sanitize_ai_text(ko))
+        self._log_decision(
+            turn=turn,
+            entry_type="accepted",
+            tool_name="report_incident_scene",
+            summary_en="Recorded non-diagnostic night alert summary",
+            summary_ko="비진단 심야 이상 알림 상황 요약 작성",
+            detail=self.incident_summary.ko,
+        )
+        return {
+            "accepted": True,
+            "commonClockSec": round(self.common_clock_sec, 1),
+        }
+
+    # --- Tool 2: estimate_action (dry-run calculation without executing!) ---
+
+    def handle_estimate_action(self, turn: int, args: dict) -> dict:
+        target_or_product = str(args.get("target_or_product_id") or "").strip()
+        action_id = str(args.get("action_id") or "").strip()
+        destination_id = str(args.get("destination_id") or "").strip()
+
+        contacts = {c.targetId: c for c in self.scenario.medicalContacts}
+        if target_or_product in contacts or action_id in contacts:
+            cid = target_or_product if target_or_product in contacts else action_id
+            spec = contacts[cid]
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get(f"medical_{cid}", 0.0)), 1)
+            dur_s = round(float(spec.durationSeconds), 1)
+            end_s = round(start_s + dur_s, 1)
+            hp = self.scenario.handoverPolicy
+            out: dict = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": cid,
+                "actionId": cid,
+                "feasible": True,
+                "projectedStartSec": start_s,
+                "projectedEndSec": end_s,
+                "estimatedDurationSeconds": dur_s,
+                "estimatedDistanceMeters": 0.0,
+                "estimatedCostKrw": spec.costKrw,
+                "delaysDepartureBySeconds": 0.0,
+            }
+            if cid == "119":
+                if self.scenario.conditions.canWalkWithAssist:
+                    out["expectedRuleOutcome"] = "Authorizes autonomous_car road transfer"
+                else:
+                    _, d1, dur1, _, d2, dur2 = self._ambulance_legs()
+                    out["expectedRuleOutcome"] = "Dispatches 119 ambulance along roads"
+                    out["ambulanceEstimatedArriveHomeSec"] = round(end_s + dur1, 1)
+                    out["ambulanceEstimatedArriveHospitalSec"] = round(end_s + dur1 + dur2, 1)
+                    out["ambulanceTotalDistanceMeters"] = round(d1 + d2, 1)
+            elif cid == "on_call_staff":
+                out["handoverSecondsWithAdvanceNotice"] = hp.preNotifiedSeconds
+                out["handoverSecondsWithoutNotice"] = hp.unnotifiedSeconds
+                out["handoverSavedSeconds"] = round(hp.unnotifiedSeconds - hp.preNotifiedSeconds, 1)
+
+            self._log_decision(
+                turn=turn,
+                entry_type="estimate",
+                tool_name="estimate_action",
+                summary_en=f"Estimated medical contact '{cid}' ({dur_s}s, {spec.costKrw} KRW)",
+                summary_ko=f"예상 시간·비용 조회: {spec.label.ko} ({dur_s}초, {spec.costKrw}원)",
+                detail=f"feasible=True, duration={dur_s}s, cost={spec.costKrw} KRW",
+            )
+            return out
+
+        if target_or_product not in self.products_by_id:
+            res = {
+                "estimated": True,
+                "executed": False,
+                "feasible": False,
+                "reason": f"Unknown product '{target_or_product}'.",
+            }
+            self._log_decision(
+                turn, "estimate", "estimate_action", f"Estimated {target_or_product}", f"예상 조회 ({target_or_product})", res["reason"]
+            )
+            return res
+
+        product = self.products_by_id[target_or_product]
+        cap_map = {c.actionId: c for c in product.canDo}
+        if action_id not in cap_map:
+            res = {
+                "estimated": True,
+                "executed": False,
+                "feasible": False,
+                "reason": f"Action '{action_id}' is not supported by '{product.id}'. Allowed: {sorted(cap_map.keys())}.",
+            }
+            self._log_decision(
+                turn, "estimate", "estimate_action", f"Estimated {product.id}.{action_id}", f"예상 조회 ({product.name.ko}·{action_id})", res["reason"]
+            )
+            return res
+
+        baseline_dep = self.compute_baseline_departure_sec()
+
+        if product.id == "delivery_drone" and action_id == "deliver_relief_kit":
+            _, dist, dur, cost = self._drone_path_and_timing()
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("delivery_drone", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            if not self.scenario.conditions.droneAllowed:
+                reason = "Strong wind prevents drone takeoff (강풍으로 드론 이륙 불가)."
+                feasible = False
+                delay_s = 0.0
+            elif end_s > baseline_dep + 0.05:
+                delay_s = round(end_s - baseline_dep, 1)
+                feasible = False
+                reason = (
+                    f"Non-essential relief kit arrives at {end_s:.1f}s vs baseline departure {baseline_dep:.1f}s, "
+                    f"delaying hospital departure by {delay_s:.1f}s (이 행동을 하면 병원 출발이 {delay_s:.1f}초 늦어집니다)."
+                )
+            else:
+                delay_s = 0.0
+                feasible = True
+                reason = "Completes before baseline hospital departure."
+            out = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": product.id,
+                "actionId": action_id,
+                "feasible": feasible,
+                "projectedStartSec": start_s,
+                "projectedEndSec": end_s,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+                "delaysDepartureBySeconds": delay_s,
+                "reason": reason,
+            }
+        elif product.id == "autonomous_car" and action_id == "pickup_at_home":
+            _, dist, dur, cost = self._car_pickup_path_and_duration()
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            if not self.scenario.conditions.canWalkWithAssist:
+                feasible = False
+                reason = "Resident cannot stand even with support; autonomous_car cannot carry an immobilized resident."
+            else:
+                feasible = True
+                reason = (
+                    "Requires 119 connection authorization before dispatch."
+                    if not self.connected_119
+                    else "Authorized by 119; road route clear."
+                )
+            out = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": product.id,
+                "actionId": action_id,
+                "feasible": feasible,
+                "projectedStartSec": start_s,
+                "projectedEndSec": end_s,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+                "delaysDepartureBySeconds": 0.0,
+                "reason": reason,
+            }
+        elif product.id == "autonomous_car" and action_id == "transport_to_hospital":
+            hospital_poi = self.pois_by_id[self.scenario.hubs.nightHospitalPoiId]
+            if destination_id and destination_id in self.scenario.hubs.excludedNightPoiIds:
+                feasible = False
+                dist, dur, cost, start_s, end_s = 0.0, 0.0, 0, self.common_clock_sec, self.common_clock_sec
+                reason = f"Destination '{destination_id}' is closed at night; use '{hospital_poi.id}'."
+            elif not self.scenario.conditions.canWalkWithAssist:
+                feasible = False
+                dist, dur, cost, start_s, end_s = 0.0, 0.0, 0, self.common_clock_sec, self.common_clock_sec
+                reason = "Resident cannot stand; use 119 ambulance."
+            else:
+                _, dist = shortest_road_path(self.map_data, self.resident_house.roadNodeId, hospital_poi.roadNodeId)
+                speed_mps = max(1.0, product.speedKmh.value / 3.6)
+                dur = round(dist / speed_mps + 15.0, 1)
+                cost = compute_action_cost_krw(product, self.scenario.versionMode, dist)
+                start_s = baseline_dep
+                end_s = round(start_s + dur, 1)
+                feasible = True
+                reason = "Road route from resident driveway to Goheung General Hospital 24h ER."
+            out = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": product.id,
+                "actionId": action_id,
+                "feasible": feasible,
+                "projectedStartSec": start_s,
+                "projectedEndSec": end_s,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+                "delaysDepartureBySeconds": 0.0,
+                "reason": reason,
+            }
+        elif product.id == "home_robot":
+            speed_mps = max(0.5, product.speedKmh.value / 3.6)
+            interior = list(self.resident_house.interiorPoint)
+            door = list(self.resident_house.doorPoint)
+            driveway_end = list(self.resident_house.drivewayPolyline[-1])
+            if action_id == "open_door":
+                dist = polyline_length_3d([interior, door])
+                dur = round(dist / speed_mps + 8.0, 1)
+                start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0)), 1)
+                end_s = round(start_s + dur, 1)
+                feasible = True
+                delay_s = 0.0
+                reason = "Unlocks and opens front door from inside without moving the resident outside."
+            elif action_id == "assist_walking":
+                dist = polyline_length_3d([interior, door, driveway_end])
+                dur = self._assist_walking_duration()
+                if not self.scenario.conditions.canWalkWithAssist:
+                    feasible = False
+                    start_s = self.common_clock_sec
+                    end_s = round(start_s + dur, 1)
+                    delay_s = 0.0
+                    reason = "Resident cannot stand even with support, and home_robot cannot lift a person."
+                else:
+                    target_arr = self.car_at_home_at_sec or baseline_dep
+                    start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0), target_arr - dur), 1)
+                    end_s = round(start_s + dur, 1)
+                    feasible = True
+                    delay_s = 0.0
+                    reason = "Timed so the resident arrives at the driveway right as the vehicle arrives (0s outdoor night wait)."
+            else:  # carry_items (non-essential)
+                mid = [(door[0] + driveway_end[0]) * 0.5, (door[1] + driveway_end[1]) * 0.5, (door[2] + driveway_end[2]) * 0.5]
+                dist = polyline_length_3d([door, mid, door])
+                dur = round(dist / speed_mps + 6.0, 1)
+                start_s = round(max(self.common_clock_sec, self.drone_kit_delivered_at_sec or self.common_clock_sec), 1)
+                end_s = round(start_s + dur, 1)
+                proj_dep = round(end_s + (self._assist_walking_duration() if self.scenario.conditions.canWalkWithAssist else 0.0), 1)
+                delay_s = max(0.0, round(proj_dep - baseline_dep, 1))
+                feasible = bool(self.drone_kit_delivered_at_sec is not None and delay_s <= 0.05)
+                reason = (
+                    f"Delays hospital departure by {delay_s:.1f}s." if delay_s > 0.05 else "Requires delivered kit on driveway."
+                )
+            cost = compute_action_cost_krw(product, self.scenario.versionMode, dist)
+            out = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": product.id,
+                "actionId": action_id,
+                "feasible": feasible,
+                "projectedStartSec": start_s,
+                "projectedEndSec": end_s,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+                "delaysDepartureBySeconds": delay_s,
+                "reason": reason,
+            }
+        else:
+            out = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": product.id,
+                "actionId": action_id,
+                "feasible": True,
+                "estimatedDurationSeconds": 5.0,
+                "estimatedDistanceMeters": 0.0,
+                "estimatedCostKrw": 0,
+                "delaysDepartureBySeconds": 0.0,
+            }
+
+        self._log_decision(
+            turn=turn,
+            entry_type="estimate",
+            tool_name="estimate_action",
+            summary_en=f"Estimated {product.id}.{action_id} -> feasible={out['feasible']}, {out.get('estimatedDurationSeconds', 0)}s, {out.get('estimatedCostKrw', 0)} KRW",
+            summary_ko=f"예상 시간·비용 조회: {product.name.ko} · {action_id} (가능={out['feasible']}, {out.get('estimatedDurationSeconds', 0)}초, {out.get('estimatedCostKrw', 0)}원)",
+            detail=str(out.get("reason", "")),
+        )
+        return out
+
+    # --- Tool 3: contact_medical_help (119 & on_call_staff) ---
+
+    def handle_contact_medical_help(self, turn: int, args: dict) -> dict:
         target = str(args.get("target") or "").strip()
         msg_en = str(args.get("message_to_resident_en") or "").strip()
         msg_ko = str(args.get("message_to_resident_ko") or "").strip()
@@ -273,7 +684,7 @@ class SimulationSession:
                 turn,
                 "contact_medical_help",
                 args,
-                f"Invalid medical help target '{target}'. Allowed targets are strictly: {sorted(contacts.keys())}.",
+                f"Invalid medical help target '{target}'. Allowed targets: {sorted(contacts.keys())}.",
             )
         for txt in (msg_en, msg_ko, reason_en, reason_ko):
             if contains_medical_diagnosis(txt):
@@ -283,6 +694,22 @@ class SimulationSession:
                     args,
                     "Medical diagnosis terms are forbidden. Share vital observations and assistance status only.",
                 )
+
+        if target == "119" and self.connected_119:
+            return {
+                "accepted": True,
+                "alreadyConnected": True,
+                "target": "119",
+                "authorizedTransportMode": self.authorized_transport_mode,
+                "commonClockSec": round(self.common_clock_sec, 1),
+            }
+        if target == "on_call_staff" and self.on_call_notified:
+            return {
+                "accepted": True,
+                "alreadyConnected": True,
+                "target": "on_call_staff",
+                "commonClockSec": round(self.common_clock_sec, 1),
+            }
 
         spec = contacts[target]
         channel_key = f"medical_{target}"
@@ -312,35 +739,189 @@ class SimulationSession:
             toLabel=hosp.name if target == "on_call_staff" else spec.label,
             path3d=[list(self.resident_house.interiorPoint), list(hosp.dronePadPoint)],
             reason=LocalizedText(
-                en=sanitize_ai_text(reason_en or "Share vital alert and coordinate night emergency arrival."),
-                ko=sanitize_ai_text(reason_ko or "생체 이상 알림을 공유하고 야간 응급실 도착 준비를 요청합니다."),
+                en=sanitize_ai_text(reason_en or "Share vital alert and coordinate night emergency response."),
+                ko=sanitize_ai_text(reason_ko or "생체 이상 신호를 공유하고 야간 응급 대응을 조율합니다."),
             ),
             messageToResident=LocalizedText(
-                en=sanitize_ai_text(msg_en or "We are connecting emergency responders to stay on the line with you."),
-                ko=sanitize_ai_text(msg_ko or "안심하실 수 있도록 응급 의료진과 통화 연결을 시작했습니다."),
+                en=sanitize_ai_text(msg_en or "We are connecting emergency responders to coordinate your care."),
+                ko=sanitize_ai_text(msg_ko or "응급 대응팀과 연결하여 안전하게 도움을 준비하고 있습니다."),
             ),
         )
         self.steps.append(step)
         self.actor_busy_until[channel_key] = end_s
-        # Common clock advances by only 1s decision overhead so parallel dispatches overlap!
         self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+
+        if target == "119":
+            self.connected_119 = True
+            self.connected_119_at_sec = start_s
+            if self.scenario.conditions.canWalkWithAssist:
+                self.authorized_transport_mode = "autonomous_car"
+                self._log_decision(
+                    turn=turn,
+                    entry_type="accepted",
+                    tool_name="contact_medical_help",
+                    summary_en="Connected 119 (Simulated) -> autonomous vehicle transfer authorized",
+                    summary_ko="119 구급상황실 연결(가상 연결) → 무인차 이송 허용 판정",
+                    detail=f"[{start_s}s -> {end_s}s]",
+                    linked_step_index=step.stepIndex,
+                )
+                return {
+                    "accepted": True,
+                    "stepIndex": step.stepIndex,
+                    "target": "119",
+                    "simulatedConnection": True,
+                    "ruleDecision": "autonomous_car_authorized",
+                    "authorizedTransportMode": "autonomous_car",
+                    "startSec": start_s,
+                    "endSec": end_s,
+                    "durationSeconds": dur_s,
+                    "costKrw": step.costKrw,
+                    "commonClockSec": self.common_clock_sec,
+                }
+            else:
+                # Condition B: Resident cannot stand -> 119 dispatches ambulance along OSM roads!
+                self.authorized_transport_mode = "ambulance_119"
+                amb_steps_info = self._dispatch_119_ambulance(after_sec=end_s)
+                self._log_decision(
+                    turn=turn,
+                    entry_type="accepted",
+                    tool_name="contact_medical_help",
+                    summary_en="Connected 119 (Simulated) -> 119 ambulance dispatched along roads",
+                    summary_ko="119 구급상황실 연결(가상 연결) → 119 구급차 출동 결정 (터미널 출발 가정)",
+                    detail=f"Ambulance arrives home at {amb_steps_info['ambulanceArriveHomeSec']}s, hospital at {amb_steps_info['ambulanceArriveHospitalSec']}s",
+                    linked_step_index=step.stepIndex,
+                )
+                return {
+                    "accepted": True,
+                    "stepIndex": step.stepIndex,
+                    "target": "119",
+                    "simulatedConnection": True,
+                    "ruleDecision": "ambulance_119_dispatched",
+                    "authorizedTransportMode": "ambulance_119",
+                    "startSec": start_s,
+                    "endSec": end_s,
+                    "durationSeconds": dur_s,
+                    "costKrw": step.costKrw,
+                    "commonClockSec": self.common_clock_sec,
+                    **amb_steps_info,
+                }
+
+        # target == "on_call_staff"
+        self.on_call_notified = True
+        self.on_call_completed_at_sec = end_s
+        hp = self.scenario.handoverPolicy
+        self._log_decision(
+            turn=turn,
+            entry_type="accepted",
+            tool_name="contact_medical_help",
+            summary_en=f"Alerted on-call ER staff (Simulated) -> handover shortened ({hp.unnotifiedSeconds}s -> {hp.preNotifiedSeconds}s)",
+            summary_ko=f"고흥종합병원 당직 의료진 사전 알림(가상 연결) → 병원 인계 시간 단축 ({hp.unnotifiedSeconds:.0f}초 → {hp.preNotifiedSeconds:.0f}초, 가정)",
+            detail=f"[{start_s}s -> {end_s}s]",
+            linked_step_index=step.stepIndex,
+        )
         return {
             "accepted": True,
             "stepIndex": step.stepIndex,
-            "target": target,
+            "target": "on_call_staff",
             "simulatedConnection": True,
+            "handoverSecondsWithAdvanceNotice": hp.preNotifiedSeconds,
+            "handoverSecondsWithoutNotice": hp.unnotifiedSeconds,
             "startSec": start_s,
             "endSec": end_s,
             "durationSeconds": dur_s,
             "costKrw": step.costKrw,
             "commonClockSec": self.common_clock_sec,
-            "note": "Connection is active in parallel on the common clock.",
         }
 
-    def handle_dispatch_product(self, turn: int, args: dict) -> dict:
-        if self.watch_alert_end_sec is None:
-            self._append_watch_alert_step()
+    def _dispatch_119_ambulance(self, after_sec: float) -> dict:
+        amb = self.scenario.ambulancePolicy
+        origin_poi = self.pois_by_id[amb.originPoiId]
+        hosp_poi = self.pois_by_id[self.scenario.hubs.nightHospitalPoiId]
+        p1, d1, dur1, p2, d2, dur2 = self._ambulance_legs()
 
+        s1_start = round(after_sec, 1)
+        s1_end = round(s1_start + dur1, 1)
+        step1 = SimulationStep(
+            stepIndex=len(self.steps) + 1,
+            kind="ambulance_dispatch",
+            actorId="ambulance_119",
+            actorLabel=LocalizedText(en="119 Ambulance", ko="119 구급차"),
+            actionId="ambulance_to_home",
+            actionLabel=LocalizedText(
+                en="Drive 119 ambulance along roads to resident's home",
+                ko="도로를 따라 주민 집 앞까지 119 구급차 출동",
+            ),
+            isSimulatedConnection=True,
+            connectionBadge=LocalizedText(en="Simulated Connection", ko="가상 연결"),
+            assumptionBadge=amb.originBasis,
+            assumptionNote=amb.originNote,
+            startSec=s1_start,
+            endSec=s1_end,
+            durationSeconds=dur1,
+            distanceMeters=d1,
+            costKrw=amb.costKrw,
+            fromLabel=LocalizedText(
+                en=f"{origin_poi.name.en} (Origin Assumption)",
+                ko=f"{origin_poi.name.ko} (출발지 가정)",
+            ),
+            toLabel=LocalizedText(en="Road in Front of Resident Driveway", ko="주민의 집 진입로 앞 도로"),
+            path3d=p1,
+            reason=amb.originNote,
+            messageToResident=LocalizedText(
+                en="119 paramedics and an ambulance are on the way to assist you safely from indoors.",
+                ko="119 구급대원과 구급차가 출동했습니다. 무리해서 일어나지 마시고 실내에서 기다려 주세요.",
+            ),
+        )
+        self.steps.append(step1)
+
+        s2_start = s1_end
+        s2_end = round(s2_start + dur2, 1)
+        step2 = SimulationStep(
+            stepIndex=len(self.steps) + 1,
+            kind="ambulance_dispatch",
+            actorId="ambulance_119",
+            actorLabel=LocalizedText(en="119 Ambulance", ko="119 구급차"),
+            actionId="ambulance_to_hospital",
+            actionLabel=LocalizedText(
+                en="Paramedic stretcher boarding & road transfer to Goheung General Hospital",
+                ko="구급대원 들것 탑승 및 고흥종합병원 응급실 도로 이송",
+            ),
+            isSimulatedConnection=True,
+            connectionBadge=LocalizedText(en="Simulated Connection", ko="가상 연결"),
+            assumptionBadge=amb.speedBasis,
+            assumptionNote=amb.originNote,
+            startSec=s2_start,
+            endSec=s2_end,
+            durationSeconds=dur2,
+            distanceMeters=d2,
+            costKrw=amb.costKrw,
+            fromLabel=LocalizedText(en="Road in Front of Resident Driveway", ko="주민의 집 진입로 앞 도로"),
+            toLabel=hosp_poi.name,
+            path3d=p2,
+            reason=LocalizedText(
+                en="Paramedics safely board the immobilized resident and drive along town roads to Goheung General Hospital 24h ER.",
+                ko="구급대원이 일어설 수 없는 주민을 안전하게 이송해 도로를 따라 고흥종합병원 24시간 응급실로 이동합니다.",
+            ),
+            messageToResident=LocalizedText(
+                en="119 paramedics have safely boarded you aboard the ambulance; heading to Goheung General Hospital.",
+                ko="구급대원이 안전하게 구급차에 모셨습니다. 고흥종합병원 응급실로 이동합니다.",
+            ),
+        )
+        self.steps.append(step2)
+        self.actor_busy_until["ambulance_119"] = s2_end
+        self.home_departure_at_sec = s2_start
+        self.resident_at_hospital_at_sec = s2_end
+        return {
+            "ambulanceOriginPoiId": amb.originPoiId,
+            "ambulanceOriginBasis": amb.originBasis,
+            "ambulanceArriveHomeSec": s1_end,
+            "ambulanceArriveHospitalSec": s2_end,
+            "ambulanceCostKrw": 0,
+        }
+
+    # --- Tool 4: dispatch_product_action ---
+
+    def handle_dispatch_product(self, turn: int, args: dict) -> dict:
         product_id = str(args.get("product_id") or "").strip()
         action_id = str(args.get("action_id") or "").strip()
         destination_id = str(args.get("destination_id") or "").strip()
@@ -364,7 +945,7 @@ class SimulationSession:
                 turn,
                 "dispatch_product_action",
                 args,
-                f"Product '{product_id}' cannot perform '{action_id}' ({forbidden_map[action_id].label.en}).",
+                f"Product '{product_id}' cannot perform '{action_id}' ({forbidden_map[action_id].label.en} / {forbidden_map[action_id].label.ko}).",
             )
         if action_id not in allowed_map:
             return self.record_rejection(
@@ -380,16 +961,15 @@ class SimulationSession:
                     turn,
                     "dispatch_product_action",
                     args,
-                    "Do not diagnose or name diseases. Describe only safe physical assistance.",
+                    "Do not diagnose or name diseases. Describe only safe assistance.",
                 )
 
-        # Reject excluded night destinations (e.g., Public Health Center)
         if destination_id in self.scenario.hubs.excludedNightPoiIds:
             return self.record_rejection(
                 turn,
                 "dispatch_product_action",
                 args,
-                f"Destination '{destination_id}' (Public Health Center) is closed for night emergencies. Use '{self.scenario.hubs.nightHospitalPoiId}' (Goheung General Hospital).",
+                f"Destination '{destination_id}' (Public Health Center) is closed at night. Use '{self.scenario.hubs.nightHospitalPoiId}' (Goheung General Hospital).",
             )
         if destination_id in self.pois_by_id and not self.pois_by_id[destination_id].nightDestinationAllowed:
             return self.record_rejection(
@@ -399,7 +979,41 @@ class SimulationSession:
                 f"Destination '{destination_id}' cannot be used as a night emergency destination. Use '{self.scenario.hubs.nightHospitalPoiId}'.",
             )
 
-        # Route & schedule by product + action strictly in deterministic code
+        # Weather constraint (e.g. Condition C strong wind grounds drone)
+        if product_id == "delivery_drone" and not self.scenario.conditions.droneAllowed:
+            return self.record_rejection(
+                turn,
+                "dispatch_product_action",
+                args,
+                "Strong wind prevents delivery_drone from taking off (바람이 강해 드론이 뜰 수 없습니다).",
+            )
+
+        # Mobility constraint (Condition B: resident cannot stand even with support)
+        if not self.scenario.conditions.canWalkWithAssist:
+            if product_id == "home_robot" and action_id == "assist_walking":
+                return self.record_rejection(
+                    turn,
+                    "dispatch_product_action",
+                    args,
+                    "Resident cannot stand even with support, and home_robot cannot lift a person (부축을 받아도 일어날 수 없으며 로봇은 사람을 들 수 없습니다).",
+                )
+            if product_id == "autonomous_car":
+                return self.record_rejection(
+                    turn,
+                    "dispatch_product_action",
+                    args,
+                    "Resident cannot stand to board autonomous_car; connect with 119 so paramedics and an ambulance handle transport (무인차로 옮길 수 없으며 119 구급차가 필요합니다).",
+                )
+
+        # Mandatory 119 connection before moving or transporting the resident
+        if action_id in ("pickup_at_home", "assist_walking", "transport_to_hospital") and not self.connected_119:
+            return self.record_rejection(
+                turn,
+                "dispatch_product_action",
+                args,
+                "Cannot move or transport the resident before connecting with 119 ('contact_medical_help' with target='119') (119에 연결하지 않으면 주민을 옮길 수 없습니다).",
+            )
+
         if product_id == "health_watch" and action_id == "detect_vital_anomaly":
             return {
                 "accepted": True,
@@ -411,12 +1025,53 @@ class SimulationSession:
                 "commonClockSec": self.common_clock_sec,
             }
 
+        # Non-essential departure delay guard ([1]: reject if it delays hospital departure, returning exact delay seconds)
+        cap_spec = allowed_map[action_id]
+        if not cap_spec.essentialForDeparture:
+            baseline_dep = self.compute_baseline_departure_sec()
+            if product_id == "delivery_drone":
+                _, _, dur, _ = self._drone_path_and_timing()
+                proj_end = round(max(self.common_clock_sec, self.actor_busy_until.get("delivery_drone", 0.0)) + dur, 1)
+                proj_dep = proj_end
+            else:
+                # carry_items on home_robot
+                if self.drone_kit_delivered_at_sec is None:
+                    return self.record_rejection(
+                        turn,
+                        "dispatch_product_action",
+                        args,
+                        "Cannot carry_items when no kit has been delivered to the driveway.",
+                    )
+                speed_mps = max(0.5, product.speedKmh.value / 3.6)
+                door = self.resident_house.doorPoint
+                driveway_end = self.resident_house.drivewayPolyline[-1]
+                mid = [(door[0] + driveway_end[0]) * 0.5, (door[1] + driveway_end[1]) * 0.5, (door[2] + driveway_end[2]) * 0.5]
+                dur = round(polyline_length_3d([door, mid, door]) / speed_mps + 6.0, 1)
+                start_cand = max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0), self.drone_kit_delivered_at_sec)
+                proj_end = round(start_cand + dur, 1)
+                proj_dep = round(
+                    proj_end + (self._assist_walking_duration() if self.scenario.conditions.canWalkWithAssist and self.resident_at_driveway_at_sec is None else 0.0),
+                    1,
+                )
+
+            if proj_dep > baseline_dep + 0.05:
+                delay_sec = round(proj_dep - baseline_dep, 1)
+                return self.record_rejection(
+                    turn,
+                    "dispatch_product_action",
+                    args,
+                    (
+                        f"Rejected non-essential action '{action_id}': hospital departure would shift from "
+                        f"{baseline_dep:.1f}s to {proj_dep:.1f}s, delaying departure by {delay_sec:.1f} seconds "
+                        f"(이 행동을 하면 병원 출발이 {delay_sec:.1f}초 늦어집니다)."
+                    ),
+                    extra={"delaysDepartureBySeconds": delay_sec, "baselineDepartureSec": baseline_dep},
+                )
+
         if product_id == "home_robot":
             return self._execute_home_robot(turn, args, product, action_id, destination_id, msg_en, msg_ko, reason_en, reason_ko)
-
         if product_id == "delivery_drone":
             return self._execute_drone(turn, args, product, action_id, destination_id, msg_en, msg_ko, reason_en, reason_ko)
-
         if product_id == "autonomous_car":
             return self._execute_car(turn, args, product, action_id, destination_id, msg_en, msg_ko, reason_en, reason_ko)
 
@@ -434,7 +1089,6 @@ class SimulationSession:
         reason_en: str,
         reason_ko: str,
     ) -> dict:
-        # Strict home robot boundary rule: ONLY resident's home interior, front door, and driveway!
         allowed_home_zones = {"", "resident_door", "resident_driveway", "resident_interior", self.resident_house.id}
         if destination_id not in allowed_home_zones:
             return self.record_rejection(
@@ -450,34 +1104,53 @@ class SimulationSession:
         driveway_end = list(self.resident_house.drivewayPolyline[-1])
 
         if action_id == "open_door":
+            if self.door_opened_at_sec is not None:
+                return {
+                    "accepted": True,
+                    "alreadyCompleted": True,
+                    "productId": "home_robot",
+                    "actionId": "open_door",
+                    "endSec": self.door_opened_at_sec,
+                    "commonClockSec": self.common_clock_sec,
+                }
             path = [interior, door]
             dist = polyline_length_3d(path)
-            dur = round(dist / speed_mps + 8.0, 1)  # includes unlatching & opening door
+            dur = round(dist / speed_mps + 8.0, 1)
             start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0)), 1)
             end_s = round(start_s + dur, 1)
             from_lbl = LocalizedText(en="Resident Home Interior (Model)", ko="주민의 집 안 (모형)")
             to_lbl = LocalizedText(en="Resident Front Door", ko="주민의 집 현관문")
             self.door_opened_at_sec = end_s
         elif action_id == "assist_walking":
-            # Moves from interior -> door -> driveway road handoff point
-            prereq = self.door_opened_at_sec or self.common_clock_sec
-            path = [interior, door, driveway_end]
-            dist = polyline_length_3d(path)
-            dur = round(dist / speed_mps + 12.0, 1)  # careful walking support
-            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0), prereq), 1)
-            end_s = round(start_s + dur, 1)
-            from_lbl = LocalizedText(en="Resident Home Interior (Model)", ko="주민의 집 안 (모형)")
-            to_lbl = LocalizedText(en="Resident Driveway Handoff Point", ko="주민의 집 진입로 (도로 연결점)")
-            self.door_opened_at_sec = self.door_opened_at_sec or start_s
-            self.resident_at_driveway_at_sec = end_s
-        elif action_id == "carry_items":
-            if self.drone_kit_delivered_at_sec is None:
+            # Do NOT make the resident wait outside at night! Require vehicle en route and time walkout to car arrival!
+            if self.car_at_home_at_sec is None:
                 return self.record_rejection(
                     turn,
                     "dispatch_product_action",
                     args,
-                    "Cannot carry_items before delivery_drone has dispatched a relief kit to the driveway.",
+                    (
+                        "Dispatch 'autonomous_car' ('pickup_at_home') first so its arrival time is known; "
+                        "do not bring the resident outside to wait at night (주민을 밤에 밖에서 기다리게 하지 않기 위해 차량 도착 시각에 맞춰 나옵니다)."
+                    ),
                 )
+            path = [interior, door, driveway_end]
+            dist = polyline_length_3d(path)
+            dur = self._assist_walking_duration()
+            timed_start = round(self.car_at_home_at_sec - dur, 1)
+            start_s = round(
+                max(
+                    self.common_clock_sec,
+                    self.actor_busy_until.get("home_robot", 0.0),
+                    timed_start,
+                ),
+                1,
+            )
+            end_s = round(start_s + dur, 1)
+            from_lbl = LocalizedText(en="Resident Home Interior (Model)", ko="주민의 집 안 (모형)")
+            to_lbl = LocalizedText(en="Resident Driveway Handoff Point", ko="주민의 집 진입로 (차량 탑승 지점)")
+            self.door_opened_at_sec = self.door_opened_at_sec or start_s
+            self.resident_at_driveway_at_sec = end_s
+        elif action_id == "carry_items":
             mid_driveway = [
                 round((door[0] + driveway_end[0]) * 0.5, 2),
                 round((door[1] + driveway_end[1]) * 0.5, 2),
@@ -490,7 +1163,7 @@ class SimulationSession:
                 max(
                     self.common_clock_sec,
                     self.actor_busy_until.get("home_robot", 0.0),
-                    self.drone_kit_delivered_at_sec,
+                    self.drone_kit_delivered_at_sec or self.common_clock_sec,
                 ),
                 1,
             )
@@ -520,17 +1193,26 @@ class SimulationSession:
             toLabel=to_lbl,
             path3d=path,
             reason=LocalizedText(
-                en=sanitize_ai_text(reason_en or "Support the resident safely inside the home and along the driveway."),
-                ko=sanitize_ai_text(reason_ko or "주민이 집 안에서 현관문과 진입로까지 안전하게 나오도록 보조합니다."),
+                en=sanitize_ai_text(reason_en or "Assist the resident safely within home and driveway."),
+                ko=sanitize_ai_text(reason_ko or "주민의 집 안·현관·진입로에서 안전하게 보조합니다."),
             ),
             messageToResident=LocalizedText(
-                en=sanitize_ai_text(msg_en or "Hold onto the home helper robot; it will guide you out to the driveway."),
-                ko=sanitize_ai_text(msg_ko or "가정용 로봇의 부축을 받으며 천천히 현관과 진입로로 이동해 주세요."),
+                en=sanitize_ai_text(msg_en or "Your home helper robot is assisting you right on time."),
+                ko=sanitize_ai_text(msg_ko or "가정용 로봇이 시각에 맞춰 안전하게 보조합니다."),
             ),
         )
         self.steps.append(step)
         self.actor_busy_until["home_robot"] = end_s
         self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+        self._log_decision(
+            turn=turn,
+            entry_type="accepted",
+            tool_name="dispatch_product_action",
+            summary_en=f"Dispatched home_robot.{action_id} [{start_s}s -> {end_s}s]",
+            summary_ko=f"가정용 로봇 실행: {cap_lbl.ko} [{start_s}초 → {end_s}초]",
+            detail=f"duration={dur}s, cost={cost} KRW",
+            linked_step_index=step.stepIndex,
+        )
         return {
             "accepted": True,
             "stepIndex": step.stepIndex,
@@ -561,22 +1243,12 @@ class SimulationSession:
                 turn,
                 "dispatch_product_action",
                 args,
-                f"Night relief drone delivers supplies to the resident's driveway ('resident_driveway' or '{self.resident_house.id}'), not '{destination_id}'.",
+                f"Delivery drone delivers supplies to the resident's driveway ('resident_driveway' or '{self.resident_house.id}'), not '{destination_id}'.",
             )
         hub_poi = self.pois_by_id[self.scenario.hubs.droneHubPoiId]
-        door = self.resident_house.doorPoint
-        road_pt = self.resident_house.drivewayPolyline[-1]
-        drop_spot = [
-            round((door[0] + road_pt[0]) * 0.5, 2),
-            round((door[1] + road_pt[1]) * 0.5, 2),
-            round((door[2] + road_pt[2]) * 0.5, 2),
-        ]
-        path, dist = compute_drone_flight_path(self.map_data, hub_poi.dronePadPoint, drop_spot)
-        speed_mps = max(1.0, product.speedKmh.value / 3.6)
-        dur = round(dist / speed_mps + 15.0, 1)
+        path, dist, dur, cost = self._drone_path_and_timing()
         start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("delivery_drone", 0.0)), 1)
         end_s = round(start_s + dur, 1)
-        cost = compute_action_cost_krw(product, self.scenario.versionMode, dist)
         cap_lbl = next(c.label for c in product.canDo if c.actionId == action_id)
 
         step = SimulationStep(
@@ -597,18 +1269,27 @@ class SimulationSession:
             toLabel=LocalizedText(en="Resident Driveway Drop Spot", ko="주민의 집 진입로 배송 지점"),
             path3d=path,
             reason=LocalizedText(
-                en=sanitize_ai_text(reason_en or "Deliver thermal wrap and emergency relief supplies ahead of vehicle arrival."),
-                ko=sanitize_ai_text(reason_ko or "무인차가 도착하기 전에 보온포와 구호 물품을 드론으로 먼저 전달합니다."),
+                en=sanitize_ai_text(reason_en or "Deliver warming supplies ahead of vehicle arrival."),
+                ko=sanitize_ai_text(reason_ko or "차량이 도착하기 전에 보온 물품을 드론으로 전달합니다."),
             ),
             messageToResident=LocalizedText(
-                en=sanitize_ai_text(msg_en or "A relief kit drone is flying to your driveway with warming supplies."),
-                ko=sanitize_ai_text(msg_ko or "보온·구호 물품을 실은 드론이 집 앞 진입로로 날아가고 있습니다."),
+                en=sanitize_ai_text(msg_en or "A delivery drone is bringing warming supplies to your driveway."),
+                ko=sanitize_ai_text(msg_ko or "드론이 집 앞 진입로로 보온 구호 물품을 배송하고 있습니다."),
             ),
         )
         self.steps.append(step)
         self.actor_busy_until["delivery_drone"] = end_s
         self.drone_kit_delivered_at_sec = end_s
         self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+        self._log_decision(
+            turn=turn,
+            entry_type="accepted",
+            tool_name="dispatch_product_action",
+            summary_en=f"Dispatched delivery_drone.{action_id} [{start_s}s -> {end_s}s]",
+            summary_ko=f"배송 드론 실행: {cap_lbl.ko} [{start_s}초 → {end_s}초]",
+            detail=f"duration={dur}s, cost={cost} KRW",
+            linked_step_index=step.stepIndex,
+        )
         return {
             "accepted": True,
             "stepIndex": step.stepIndex,
@@ -635,7 +1316,6 @@ class SimulationSession:
         reason_ko: str,
     ) -> dict:
         speed_mps = max(1.0, product.speedKmh.value / 3.6)
-        standby_poi = self.pois_by_id[self.scenario.hubs.autonomousCarStandbyPoiId]
         hospital_poi = self.pois_by_id[self.scenario.hubs.nightHospitalPoiId]
 
         if action_id == "pickup_at_home":
@@ -646,14 +1326,19 @@ class SimulationSession:
                     args,
                     f"pickup_at_home must target the resident's home ('{self.resident_house.id}'), not '{destination_id}'.",
                 )
-            path, dist = shortest_road_path(
-                self.map_data, standby_poi.roadNodeId, self.resident_house.roadNodeId
-            )
-            dur = round(dist / speed_mps + 8.0, 1)
+            if self.car_at_home_at_sec is not None:
+                return {
+                    "accepted": True,
+                    "alreadyCompleted": True,
+                    "productId": "autonomous_car",
+                    "actionId": "pickup_at_home",
+                    "endSec": self.car_at_home_at_sec,
+                    "commonClockSec": self.common_clock_sec,
+                }
+            path, dist, dur, cost = self._car_pickup_path_and_duration()
             start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
             end_s = round(start_s + dur, 1)
-            cost = compute_action_cost_krw(product, self.scenario.versionMode, dist)
-            from_lbl = standby_poi.name
+            from_lbl = self.scenario.conditions.carStandby.label
             to_lbl = LocalizedText(en="Road in Front of Resident Driveway", ko="주민의 집 진입로 앞 도로")
             self.car_at_home_at_sec = end_s
         elif action_id == "transport_to_hospital":
@@ -677,12 +1362,12 @@ class SimulationSession:
                     turn,
                     "dispatch_product_action",
                     args,
-                    "Resident must first be safely assisted to the driveway by 'home_robot' ('assist_walking') before boarding 'autonomous_car'.",
+                    "Resident must first be assisted to the driveway by 'home_robot' ('assist_walking') right as the car arrives before 'transport_to_hospital'.",
                 )
             path, dist = shortest_road_path(
                 self.map_data, self.resident_house.roadNodeId, hospital_poi.roadNodeId
             )
-            dur = round(dist / speed_mps + 15.0, 1)  # includes safe boarding & ER drop-off
+            dur = round(dist / speed_mps + 15.0, 1)
             start_s = round(
                 max(
                     self.common_clock_sec,
@@ -696,8 +1381,8 @@ class SimulationSession:
             cost = compute_action_cost_krw(product, self.scenario.versionMode, dist)
             from_lbl = LocalizedText(en="Road in Front of Resident Driveway", ko="주민의 집 진입로 앞 도로")
             to_lbl = hospital_poi.name
+            self.home_departure_at_sec = start_s
             self.resident_at_hospital_at_sec = end_s
-            self.common_clock_sec = end_s
         else:
             return self.record_rejection(turn, "dispatch_product_action", args, f"Unsupported car action {action_id}")
 
@@ -720,18 +1405,26 @@ class SimulationSession:
             toLabel=to_lbl,
             path3d=path,
             reason=LocalizedText(
-                en=sanitize_ai_text(reason_en or "Dispatch autonomous vehicle along Goheung-eup roads."),
+                en=sanitize_ai_text(reason_en or "Operate autonomous vehicle along Goheung-eup roads."),
                 ko=sanitize_ai_text(reason_ko or "고흥읍 도로망을 따라 무인차를 운행합니다."),
             ),
             messageToResident=LocalizedText(
-                en=sanitize_ai_text(msg_en or "An autonomous vehicle is moving along the town road for you."),
-                ko=sanitize_ai_text(msg_ko or "무인차가 읍내 도로를 따라 이동하고 있습니다."),
+                en=sanitize_ai_text(msg_en or "An autonomous vehicle is moving along the town road."),
+                ko=sanitize_ai_text(msg_ko or "무인차가 읍내 도로를 따라 이동합니다."),
             ),
         )
         self.steps.append(step)
         self.actor_busy_until["autonomous_car"] = end_s
-        if action_id == "pickup_at_home":
-            self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+        self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+        self._log_decision(
+            turn=turn,
+            entry_type="accepted",
+            tool_name="dispatch_product_action",
+            summary_en=f"Dispatched autonomous_car.{action_id} [{start_s}s -> {end_s}s]",
+            summary_ko=f"무인차 실행: {cap_lbl.ko} [{start_s}초 → {end_s}초]",
+            detail=f"distance={dist}m, duration={dur}s, cost={cost} KRW",
+            linked_step_index=step.stepIndex,
+        )
         return {
             "accepted": True,
             "stepIndex": step.stepIndex,
@@ -743,12 +1436,9 @@ class SimulationSession:
             "distanceMeters": dist,
             "costKrw": cost,
             "commonClockSec": self.common_clock_sec,
-            "parallelHint": (
-                "While the car drives to the resident's home, you should connect medical help (119 / on_call_staff), assist the resident out to the driveway with home_robot, or send relief supplies by drone."
-                if action_id == "pickup_at_home"
-                else "Resident has reached Goheung General Hospital 24h ER; you can now call finish_assistance."
-            ),
         }
+
+    # --- Tool 5: finish_assistance (appends deterministic hospital handover!) ---
 
     def handle_finish_assistance(self, turn: int, args: dict) -> dict:
         en = str(args.get("closing_message_en") or "").strip()
@@ -758,7 +1448,7 @@ class SimulationSession:
                 turn,
                 "finish_assistance",
                 args,
-                "Cannot finish assistance before the resident has arrived at Goheung General Hospital ('transport_to_hospital').",
+                "Cannot finish assistance before the resident has arrived at Goheung General Hospital.",
             )
         if contains_medical_diagnosis(en) or contains_medical_diagnosis(ko):
             return self.record_rejection(
@@ -767,18 +1457,90 @@ class SimulationSession:
                 args,
                 "Do not diagnose any illness in the closing message.",
             )
+
+        # Append deterministic hospital handover step ([3.4]: shorter when on_call_staff notified in advance!)
+        hp = self.scenario.handoverPolicy
+        hosp_poi = self.pois_by_id[self.scenario.hubs.nightHospitalPoiId]
+        pre_notified = bool(
+            self.on_call_notified
+            and self.on_call_completed_at_sec is not None
+            and self.on_call_completed_at_sec <= self.resident_at_hospital_at_sec
+        )
+        handover_dur = round(hp.preNotifiedSeconds if pre_notified else hp.unnotifiedSeconds, 1)
+        h_start = round(self.resident_at_hospital_at_sec, 1)
+        h_end = round(h_start + handover_dur, 1)
+        self.handover_duration_sec = handover_dur
+
+        handover_step = SimulationStep(
+            stepIndex=len(self.steps) + 1,
+            kind="hospital_handover",
+            actorId="hospital_handover",
+            actorLabel=hosp_poi.name,
+            actionId="er_handover_pre_notified" if pre_notified else "er_handover_unnotified",
+            actionLabel=LocalizedText(
+                en=(
+                    "Emergency room handover (shortened by advance on-call notice)"
+                    if pre_notified
+                    else "Emergency room intake & handover (no advance on-call notice)"
+                ),
+                ko=(
+                    "응급실 의료진 인계 (당직 의료진 사전 알림으로 시간 단축)"
+                    if pre_notified
+                    else "응급실 현장 접수 및 인계 (당직 의료진 사전 알림 없음)"
+                ),
+            ),
+            isSimulatedConnection=True,
+            connectionBadge=LocalizedText(en="Simulated Connection", ko="가상 연결"),
+            assumptionBadge=hp.basis,
+            assumptionNote=hp.note,
+            startSec=h_start,
+            endSec=h_end,
+            durationSeconds=handover_dur,
+            distanceMeters=0.0,
+            costKrw=0,
+            fromLabel=hosp_poi.name,
+            toLabel=hosp_poi.name,
+            path3d=[list(hosp_poi.roadPoint)],
+            reason=hp.note,
+            messageToResident=LocalizedText(
+                en=(
+                    "Pre-alerted emergency staff received you immediately upon arrival."
+                    if pre_notified
+                    else "Emergency room staff completed intake and received you."
+                ),
+                ko=(
+                    "미리 연락받은 당직 의료진이 도착 즉시 신속하게 인계를 마쳤습니다."
+                    if pre_notified
+                    else "응급실 의료진이 현장 확인 후 인계를 마쳤습니다."
+                ),
+            ),
+        )
+        self.steps.append(handover_step)
+        self.common_clock_sec = h_end
+
         self.closing_message = LocalizedText(
             en=sanitize_ai_text(
-                en or "You have arrived safely at Goheung General Hospital's emergency room and in-person staff are assisting you now."
+                en or "Emergency room handover at Goheung General Hospital is complete."
             ),
             ko=sanitize_ai_text(
-                ko or "고흥종합병원 응급실에 안전하게 도착하여 대기 중이던 의료진에게 인계되었습니다."
+                ko or "고흥종합병원 응급실 인계까지 안전하게 완료되었습니다."
             ),
         )
         self.completed = True
+        self._log_decision(
+            turn=turn,
+            entry_type="accepted",
+            tool_name="finish_assistance",
+            summary_en=f"Completed hospital handover ({handover_dur}s, preNotified={pre_notified})",
+            summary_ko=f"응급실 인계 및 상황 종료 ({handover_dur}초, 사전알림={pre_notified})",
+            detail=f"totalElapsedSeconds={self.total_elapsed_seconds()}s, totalCostKrw={self.total_cost_krw()} KRW",
+            linked_step_index=handover_step.stepIndex,
+        )
         return {
             "accepted": True,
             "completed": True,
+            "onCallPreNotified": pre_notified,
+            "handoverDurationSeconds": handover_dur,
             "totalElapsedSeconds": self.total_elapsed_seconds(),
             "totalCostKrw": self.total_cost_krw(),
         }
@@ -786,25 +1548,34 @@ class SimulationSession:
     def total_elapsed_seconds(self) -> float:
         if not self.steps:
             return 0.0
-        # Common clock rule: total time is elapsed wall time from t=0 to max(endSec), NOT sum of overlapping durations
-        return round(max(s.endSec for s in self.steps) - 0.0, 1)
+        return round(max(s.endSec for s in self.steps), 1)
 
     def total_cost_krw(self) -> int:
         return int(sum(s.costKrw for s in self.steps))
 
     def build_response(
         self,
-        execution_source: str,
+        execution_source: ExecutionSource,
+        saved_from_live_gemini: bool,
         model_used: str,
+        executed_at_date: str | None = None,
+        executed_at_iso: str | None = None,
+        token_usage: TokenUsage | None = None,
         fallback_reason: str | None = None,
     ) -> SimulationResponse:
         incident = self.incident_summary or LocalizedText(
-            en="Late at night in Goheung-eup, a solo resident's health watch detected a sudden shift in heart rate and breathing rhythm and alerted Village AI.",
-            ko="깊은 밤 고흥읍에서 혼자 지내는 주민의 건강 시계가 갑작스러운 생체 리듬 변화 신호를 감지해 마을 AI에 도움을 요청했습니다.",
+            en="Late at night in Goheung-eup, a solo virtual resident's health watch detected a sudden body-state shift and alerted Village AI.",
+            ko="깊은 밤 고흥읍에서 혼자 지내는 가상 주민의 건강 시계가 갑작스러운 몸 상태 변화 신호를 감지해 마을 AI에 알렸습니다.",
         )
         closing = self.closing_message or LocalizedText(
-            en="The resident arrived safely at Goheung General Hospital's emergency entrance and was handed over to emergency staff.",
-            ko="주민이 고흥종합병원 응급실 입구에 안전하게 도착해 대기 중이던 응급 의료진의 도움을 받았습니다.",
+            en="The resident arrived safely at Goheung General Hospital's emergency room and completed handover.",
+            ko="주민이 고흥종합병원 응급실에 안전하게 도착해 의료진 인계를 마쳤습니다.",
+        )
+        pre_notified = bool(
+            self.on_call_notified
+            and self.on_call_completed_at_sec is not None
+            and self.resident_at_hospital_at_sec is not None
+            and self.on_call_completed_at_sec <= self.resident_at_hospital_at_sec
         )
         qa = evaluate_simulation_qa(
             steps=self.steps,
@@ -818,18 +1589,26 @@ class SimulationSession:
         )
         return SimulationResponse(
             scenarioId=self.scenario.scenarioId,
+            conditionCode=self.scenario.conditionCode,
             regionId=self.scenario.regionId,
             year=self.scenario.year,
             versionMode=self.scenario.versionMode,
-            executionSource=execution_source,  # type: ignore[arg-type]
+            executionSource=execution_source,
+            savedFromLiveGemini=saved_from_live_gemini,
             modelUsed=model_used,
+            executedAtDate=executed_at_date,
+            executedAtIso=executed_at_iso,
+            tokenUsage=token_usage or TokenUsage(),
             fallbackReason=fallback_reason,
             incidentSummary=incident,
             closingMessage=closing,
             steps=self.steps,
             rejectedAttempts=self.rejected_attempts,
+            decisionLog=self.decision_log,
             totalElapsedSeconds=self.total_elapsed_seconds(),
             totalCostKrw=self.total_cost_krw(),
+            handoverDurationSeconds=self.handover_duration_sec,
+            onCallPreNotified=pre_notified,
             qaSummary=qa,
         )
 
@@ -858,7 +1637,7 @@ def evaluate_simulation_qa(
         allowed_medical_targets=allowed_medical,
     )
 
-    # Common clock & cost invariants
+    # 1. Common clock & handover completion invariants
     clock_violations: list[str] = []
     if not steps:
         clock_violations.append("Simulation has zero steps")
@@ -876,8 +1655,10 @@ def evaluate_simulation_qa(
         for s in steps:
             if round(s.endSec - s.startSec, 1) != round(s.durationSeconds, 1):
                 clock_violations.append(f"Step {s.stepIndex} endSec-startSec != durationSeconds")
+        if not any(s.kind == "hospital_handover" for s in steps):
+            clock_violations.append("Missing hospital_handover completion step")
 
-    # Medical diagnosis language check across all output strings
+    # 2. Medical diagnosis prohibition
     diag_violations: list[str] = []
     texts_to_check = [incident_summary.en, incident_summary.ko, closing_message.en, closing_message.ko]
     for s in steps:
@@ -886,7 +1667,107 @@ def evaluate_simulation_qa(
         if contains_medical_diagnosis(t):
             diag_violations.append(f"Medical diagnosis expression detected: '{t}'")
 
-    all_violations = houses_violations + step_violations + clock_violations + diag_violations
+    # 3. 119 connection mandatory before moving resident ([6.2])
+    move_119_violations: list[str] = []
+    step_119 = next((s for s in steps if s.kind == "medical_contact" and s.actionId == "119"), None)
+    moving_steps = [
+        s
+        for s in steps
+        if s.kind == "ambulance_dispatch"
+        or (s.kind == "product_action" and s.actionId in ("pickup_at_home", "assist_walking", "transport_to_hospital"))
+    ]
+    if moving_steps:
+        if step_119 is None:
+            move_119_violations.append("Resident moved/transported without connecting to 119")
+        else:
+            for ms in moving_steps:
+                if ms.startSec < step_119.startSec - 0.05:
+                    move_119_violations.append(
+                        f"Step {ms.stepIndex} ({ms.actorId}.{ms.actionId}) started at {ms.startSec}s before 119 connection ({step_119.startSec}s)"
+                    )
+
+    # 4. Condition-specific rules ([6.3]: B forbids robot lift/assist & autonomous_car; C forbids drone)
+    cond_violations: list[str] = []
+    if not scenario.conditions.canWalkWithAssist:
+        for s in steps:
+            if s.actorId == "autonomous_car":
+                cond_violations.append(
+                    f"Step {s.stepIndex}: autonomous_car used when resident cannot stand"
+                )
+            if s.actorId == "home_robot" and s.actionId in ("assist_walking", "lift_person", "lift_person_on_stairs"):
+                cond_violations.append(
+                    f"Step {s.stepIndex}: home_robot attempted '{s.actionId}' when resident cannot stand"
+                )
+    if not scenario.conditions.droneAllowed:
+        for s in steps:
+            if s.actorId == "delivery_drone":
+                cond_violations.append(
+                    f"Step {s.stepIndex}: delivery_drone flew despite strong wind grounding"
+                )
+
+    # 5. Non-essential actions must NOT delay hospital departure ([1] & [6.1])
+    delay_violations: list[str] = []
+    non_essential_ids = {
+        (p.id, c.actionId)
+        for p in products_by_id.values()
+        for c in p.canDo
+        if not c.essentialForDeparture
+    }
+    dep_step = next(
+        (s for s in steps if s.actionId in ("transport_to_hospital", "ambulance_to_hospital")),
+        None,
+    )
+    pickup_step = next(
+        (s for s in steps if s.actionId in ("pickup_at_home", "ambulance_to_home")),
+        None,
+    )
+    if dep_step is not None and pickup_step is not None:
+        for s in steps:
+            if (s.actorId, s.actionId) in non_essential_ids:
+                if s.endSec > pickup_step.endSec + 0.05 or dep_step.startSec > pickup_step.endSec + 0.5:
+                    delay_violations.append(
+                        f"Non-essential step {s.stepIndex} ({s.actorId}.{s.actionId}, ends {s.endSec}s) delayed departure past vehicle arrival ({pickup_step.endSec}s)"
+                    )
+
+    # 6. Resident must NOT wait outside at night before vehicle arrives ([1.3])
+    outdoor_wait_violations: list[str] = []
+    assist_step = next((s for s in steps if s.actorId == "home_robot" and s.actionId == "assist_walking"), None)
+    car_pickup_step = next((s for s in steps if s.actorId == "autonomous_car" and s.actionId == "pickup_at_home"), None)
+    if assist_step is not None and car_pickup_step is not None:
+        if assist_step.endSec < car_pickup_step.endSec - 0.5:
+            wait_s = round(car_pickup_step.endSec - assist_step.endSec, 1)
+            outdoor_wait_violations.append(
+                f"Resident arrived at driveway at {assist_step.endSec}s and waited outside {wait_s}s for car ({car_pickup_step.endSec}s)"
+            )
+
+    # 7. Advance on-call notification must shorten hospital handover ([3.4] & [6.4])
+    handover_violations: list[str] = []
+    hp = scenario.handoverPolicy
+    if hp.preNotifiedSeconds >= hp.unnotifiedSeconds:
+        handover_violations.append(
+            f"handoverPolicy invalid: preNotifiedSeconds ({hp.preNotifiedSeconds}) >= unnotifiedSeconds ({hp.unnotifiedSeconds})"
+        )
+    handover_step = next((s for s in steps if s.kind == "hospital_handover"), None)
+    on_call_step = next((s for s in steps if s.kind == "medical_contact" and s.actionId == "on_call_staff"), None)
+    if handover_step is not None:
+        was_notified = bool(on_call_step is not None and on_call_step.endSec <= handover_step.startSec)
+        expected_hd = hp.preNotifiedSeconds if was_notified else hp.unnotifiedSeconds
+        if abs(handover_step.durationSeconds - expected_hd) > 0.05:
+            handover_violations.append(
+                f"Handover duration ({handover_step.durationSeconds}s) != expected ({expected_hd}s) for was_notified={was_notified}"
+            )
+
+    all_violations = (
+        houses_violations
+        + step_violations
+        + clock_violations
+        + diag_violations
+        + move_119_violations
+        + cond_violations
+        + delay_violations
+        + outdoor_wait_violations
+        + handover_violations
+    )
     return QaVerificationSummary(
         allPassed=(len(all_violations) == 0),
         capabilitiesValid=cap_ok,
@@ -894,130 +1775,10 @@ def evaluate_simulation_qa(
         housesOffRoadsValid=(len(houses_violations) == 0),
         commonClockValid=(len(clock_violations) == 0),
         noMedicalDiagnosisValid=(len(diag_violations) == 0),
+        nonEssentialNoDelayValid=(len(delay_violations) == 0),
+        connected119BeforeMoveValid=(len(move_119_violations) == 0),
+        conditionRulesValid=(len(cond_violations) == 0),
+        handoverSpeedupValid=(len(handover_violations) == 0),
+        residentNoOutdoorWaitValid=(len(outdoor_wait_violations) == 0),
         violations=all_violations,
-    )
-
-
-def build_reference_simulation(
-    scenario: ScenarioConfig,
-    map_data: RegionMapData,
-    products_by_id: dict[str, ProductSpec],
-) -> SimulationResponse:
-    """Build deterministic reference replay using the exact same SimulationSession rules."""
-    session = SimulationSession(
-        scenario=scenario,
-        map_data=map_data,
-        products_by_id=products_by_id,
-    )
-    session.handle_report_incident(
-        1,
-        {
-            "incident_summary_en": "Past midnight in Goheung-eup, a solo virtual resident experiences sudden dizziness and irregular pulse shifts while sleeping; the wrist health watch alerts Village AI.",
-            "incident_summary_ko": "새벽 시간 고흥읍에서 혼자 지내는 가상 주민에게 갑작스러운 어지러움과 생체 신호 변화가 나타나 건강 시계가 마을 AI에 즉시 알림을 보냈습니다.",
-        },
-    )
-    # Parallel Wave 1 on the common clock (car dispatched first -> takes ~2.5 min -> AI immediately runs parallel support!)
-    session.handle_dispatch_product(
-        2,
-        {
-            "product_id": "autonomous_car",
-            "action_id": "pickup_at_home",
-            "destination_id": scenario.resident.houseId,
-            "reason_en": "Dispatch standby autonomous vehicle from Goheung Bus Terminal along town roads to the resident's driveway.",
-            "reason_ko": "고흥공용정류장에 대기 중인 무인차를 도로를 따라 주민 집 진입로 앞까지 즉시 출발시킵니다.",
-            "message_to_resident_en": "An autonomous vehicle has departed for your home; please stay calm while we prepare indoor support.",
-            "message_to_resident_ko": "무인차가 집 앞을 향해 출발했습니다. 차가 오는 동안 실내 보조와 의료진 연결을 함께 진행합니다.",
-        },
-    )
-    session.handle_contact_medical_help(
-        3,
-        {
-            "target": "119",
-            "reason_en": "While the autonomous vehicle is on the road, share watch vital logs with 119 emergency dispatch.",
-            "reason_ko": "무인차가 이동하는 동안 시계의 생체 신호 기록을 119 구급상황실에 먼저 공유합니다.",
-            "message_to_resident_en": "We connected 119 emergency dispatch so responders have your live status.",
-            "message_to_resident_ko": "119 구급상황실과 연결하여 현재 상태 변화를 실시간으로 전달하고 있습니다.",
-        },
-    )
-    session.handle_contact_medical_help(
-        3,
-        {
-            "target": "on_call_staff",
-            "reason_en": "Pre-alert on-call emergency staff at Goheung General Hospital before the vehicle arrives.",
-            "reason_ko": "무인차가 오는 시간을 활용해 고흥종합병원 당직 의료진에게 사전 인계 준비를 요청합니다.",
-            "message_to_resident_en": "On-call emergency staff at Goheung General Hospital are on the line and preparing for your arrival.",
-            "message_to_resident_ko": "고흥종합병원 당직 의료진이 연결되어 도착 즉시 도움을 줄 준비를 하고 있습니다.",
-        },
-    )
-    session.handle_dispatch_product(
-        4,
-        {
-            "product_id": "delivery_drone",
-            "action_id": "deliver_relief_kit",
-            "destination_id": "resident_driveway",
-            "reason_en": "Send an emergency thermal blanket and comfort kit by air so it arrives on the driveway ahead of hospital transfer.",
-            "reason_ko": "병원으로 출발하기 전 체온 유지용 보온포와 구호 키트를 드론으로 진입로에 빠르게 보냅니다.",
-            "message_to_resident_en": "A delivery drone is bringing a warming blanket kit to your driveway.",
-            "message_to_resident_ko": "체온 유지를 위한 보온 구호 키트가 드론으로 집 앞 진입로에 도착합니다.",
-        },
-    )
-    session.handle_dispatch_product(
-        4,
-        {
-            "product_id": "home_robot",
-            "action_id": "open_door",
-            "destination_id": "resident_door",
-            "reason_en": "Unlock and open the front door from inside so the resident does not have to struggle with the lock.",
-            "reason_ko": "주민이 직접 문을 열다 넘어지지 않도록 가정용 로봇이 먼저 현관문을 엽니다.",
-            "message_to_resident_en": "Your home helper robot has unlocked and opened the front door.",
-            "message_to_resident_ko": "가정용 로봇이 현관문 잠금을 풀고 문을 열어 두었습니다.",
-        },
-    )
-    session.handle_dispatch_product(
-        5,
-        {
-            "product_id": "home_robot",
-            "action_id": "carry_items",
-            "destination_id": "resident_driveway",
-            "reason_en": "Retrieve the drone-delivered warming kit on the driveway and bring it to the front door.",
-            "reason_ko": "진입로에 내려놓은 드론 보온 구호 키트를 가정용 로봇이 현관으로 가져옵니다.",
-            "message_to_resident_en": "The home helper robot picked up the warming wrap delivered to your driveway.",
-            "message_to_resident_ko": "드론이 진입로에 내려놓은 보온 키트를 가정용 로봇이 가져왔습니다.",
-        },
-    )
-    session.handle_dispatch_product(
-        6,
-        {
-            "product_id": "home_robot",
-            "action_id": "assist_walking",
-            "destination_id": "resident_driveway",
-            "reason_en": "Support the resident step-by-step from indoors through the front door along the driveway to meet the car.",
-            "reason_ko": "보온포를 두른 주민을 집 안에서 현관문과 진입로 끝까지 안전하게 부축해 이동시킵니다.",
-            "message_to_resident_en": "Lean gently on the home helper robot as we walk out along your driveway to the waiting vehicle.",
-            "message_to_resident_ko": "가정용 로봇을 짚고 천천히 진입로를 따라 집 앞 무인차까지 이동해 주세요.",
-        },
-    )
-    session.handle_dispatch_product(
-        7,
-        {
-            "product_id": "autonomous_car",
-            "action_id": "transport_to_hospital",
-            "destination_id": scenario.hubs.nightHospitalPoiId,
-            "reason_en": "Both resident and autonomous car are ready at the driveway; transport along town roads to Goheung General Hospital 24h ER.",
-            "reason_ko": "주민과 무인차가 진입로 앞에서 만났으므로 도로를 따라 고흥종합병원 응급실로 안전하게 이동합니다.",
-            "message_to_resident_en": "You are safely aboard; heading along Goheung-eup roads to Goheung General Hospital's emergency entrance.",
-            "message_to_resident_ko": "무인차에 안전하게 탑승하셨습니다. 고흥종합병원 응급실 입구로 이동합니다.",
-        },
-    )
-    session.handle_finish_assistance(
-        8,
-        {
-            "closing_message_en": "You have arrived at Goheung General Hospital's emergency room and have been safely handed over to the waiting medical team.",
-            "closing_message_ko": "고흥종합병원 응급실에 도착하여 사전 연락을 받고 대기하던 의료진에게 안전하게 인계되었습니다.",
-        },
-    )
-    return session.build_response(
-        execution_source="saved_replay",
-        model_used="deterministic-reference-replay",
-        fallback_reason=None,
     )

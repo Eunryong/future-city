@@ -123,14 +123,12 @@ def _point_on_any_road(px: float, pz: float, map_data: RegionMapData, nodes: dic
 def _point_in_resident_zone(
     px: float, pz: float, resident_house: HouseItem, resident_bldg: BuildingBox
 ) -> bool:
-    # 1. Inside resident's house interior or front door threshold
     door_pad = 0.45
     if (
         (resident_bldg.minX - door_pad) <= px <= (resident_bldg.maxX + door_pad)
         and (resident_bldg.minZ - door_pad) <= pz <= (resident_bldg.maxZ + door_pad)
     ):
         return True
-    # 2. On resident's own driveway up to the road connection node
     tol = resident_house.drivewayWidthMeters * 0.5 + 0.45
     poly = resident_house.drivewayPolyline
     for p_a, p_b in zip(poly, poly[1:]):
@@ -142,11 +140,10 @@ def _point_in_resident_zone(
 def validate_car_path(path3d: list[list[float]], map_data: RegionMapData) -> list[str]:
     violations: list[str] = []
     if len(path3d) < 2:
-        return ["Autonomous car path must have at least 2 points"]
+        return ["Road vehicle path must have at least 2 points"]
     nodes = {n.id: n for n in map_data.roadNodes}
 
     for i, (pa, pb) in enumerate(zip(path3d, path3d[1:])):
-        # Sample along segment to verify it stays strictly on road segments (never cuts across off-road space)
         seg_len = math.hypot(pb[0] - pa[0], pb[2] - pa[2])
         samples = max(2, int(math.ceil(seg_len / 3.0)) + 1)
         for s in range(samples):
@@ -159,7 +156,6 @@ def validate_car_path(path3d: list[list[float]], map_data: RegionMapData) -> lis
                 )
                 break
 
-        # Check against ALL buildings (OSM facilities + OSM buildings + ALL model houses)
         for bldg in map_data.buildings:
             if segment_intersects_aabb_2d(
                 pa[0], pa[2], pb[0], pb[2], bldg.minX, bldg.maxX, bldg.minZ, bldg.maxZ, pad=0.05
@@ -196,7 +192,6 @@ def validate_home_robot_path(
                 )
                 break
 
-        # Must NEVER pass through any OTHER building (including neighbor model houses & OSM buildings)
         for bldg in map_data.buildings:
             if bldg.id == resident_house.buildingId:
                 continue
@@ -236,6 +231,14 @@ def validate_step_capabilities_and_paths(
                 cap_violations.append(
                     f"Step {step.stepIndex}: unauthorized medical contact target '{step.actionId}'"
                 )
+            continue
+
+        if step.kind == "hospital_handover":
+            continue
+
+        if step.kind == "ambulance_dispatch":
+            # 119 Ambulance must obey the exact same road-adherence & building-collision checks
+            traj_violations.extend(validate_car_path(step.path3d, map_data))
             continue
 
         product = products_by_id.get(step.actorId)
