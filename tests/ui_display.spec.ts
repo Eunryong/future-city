@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { components } from '../src/types';
@@ -10,377 +10,124 @@ type BootstrapResponse = components['schemas']['BootstrapResponse'];
 type ScenarioConfig = components['schemas']['ScenarioConfig'];
 type ScenarioSummaryItem = components['schemas']['ScenarioSummaryItem'];
 type SimulationResponse = components['schemas']['SimulationResponse'];
+type WorldData = components['schemas']['WorldData'];
 
 const ROOT = path.resolve(__dirname, '..');
 
-function loadScenarioJson(scenarioId: string): ScenarioConfig {
-  return JSON.parse(
-    readFileSync(path.join(ROOT, `data/scenarios/${scenarioId}.json`), 'utf-8'),
-  ) as ScenarioConfig;
+function loadReplay(name: string): SimulationResponse {
+  return JSON.parse(readFileSync(path.join(ROOT, `data/replays/${name}.json`), 'utf-8')) as SimulationResponse;
 }
 
-function loadAvailableScenarios(): ScenarioSummaryItem[] {
-  return ['goheung_2035_ideal_night_a', 'goheung_2035_ideal_night_b', 'goheung_2035_ideal_night_c'].map(
-    (id) => {
-      const sc = loadScenarioJson(id);
-      const replayExists = existsSync(path.join(ROOT, `data/replays/${id}.json`));
-      return {
-        scenarioId: sc.scenarioId,
-        conditionCode: sc.conditionCode,
-        conditionBadge: sc.conditionBadge,
-        mobilitySummary: sc.conditions.mobilitySummary,
-        weatherSummary: sc.conditions.weatherSummary,
-        carStandbyLabel: sc.conditions.carStandby.label,
-        hasSavedReplay: replayExists,
-      };
-    },
-  );
-}
-
-function buildMockSimulationFixture(scenarioId = 'goheung_2035_ideal_night_a'): SimulationResponse {
-  const replayPath = path.join(ROOT, `data/replays/${scenarioId}.json`);
-  if (existsSync(replayPath)) {
-    return JSON.parse(readFileSync(replayPath, 'utf-8')) as SimulationResponse;
-  }
-
+function applyCarry(resp: SimulationResponse, carrySec: number, carryCost: number): SimulationResponse {
   return {
-    scenarioId,
-    conditionCode: 'A',
-    regionId: 'goheung',
-    year: 2035,
-    versionMode: 'ideal',
-    executionSource: 'saved_gemini_replay',
-    savedFromLiveGemini: true,
-    modelUsed: 'gemini-helium',
-    executedAtDate: '2027-01-02',
-    executedAtIso: '2027-01-02T00:30:00+09:00',
-    tokenUsage: {
-      inputTokens: 3200,
-      outputTokens: 640,
-      thoughtTokens: 180,
-      totalTokens: 4020,
-      turnCount: 4,
-    },
-    fallbackReason: null,
-    incidentSummary: {
-      en: 'Night body-state shift detected on the solo resident wrist watch; coordinating safe assistance.',
-      ko: '심야 독거 주민의 손목 시계에서 몸 상태 변화 알림이 감지되어 안전한 도움 절차를 조율합니다.',
-    },
-    closingMessage: {
-      en: 'Emergency room handover at Goheung General Hospital is complete.',
-      ko: '고흥종합병원 응급실 인계까지 안전하게 완료되었습니다.',
-    },
-    steps: [
-      {
-        stepIndex: 1,
-        kind: 'product_action',
-        actorId: 'health_watch',
-        actorLabel: { en: 'Health Monitoring Watch', ko: '건강 시계' },
-        actionId: 'detect_vital_anomaly',
-        actionLabel: { en: 'Detect vital-sign shift', ko: '생체 이상 신호 감지' },
-        isSimulatedConnection: false,
-        connectionBadge: null,
-        assumptionBadge: null,
-        assumptionNote: null,
-        startSec: 0,
-        endSec: 5,
-        durationSeconds: 5,
-        distanceMeters: 0,
-        costKrw: 0,
-        fromLabel: { en: 'Resident Home (Model)', ko: '주민의 집 (모형)' },
-        toLabel: { en: 'Goheung Village AI Hub', ko: '고흥 마을 AI 관제' },
-        path3d: [[0, 0, 0]],
-        reason: { en: 'Biosignal shift detected.', ko: '생체 신호 변화 감지.' },
-        messageToResident: { en: 'Connecting Village AI support.', ko: '마을 AI 도움 체계를 연결합니다.' },
-      },
-      {
-        stepIndex: 2,
-        kind: 'medical_contact',
-        actorId: 'medical_119',
-        actorLabel: { en: '119 Emergency Dispatch', ko: '119 구급상황실' },
-        actionId: '119',
-        actionLabel: { en: 'Connect with 119 Emergency Dispatch', ko: '119 구급상황실 연결' },
-        isSimulatedConnection: true,
-        connectionBadge: { en: 'Simulated Connection', ko: '가상 연결' },
-        assumptionBadge: null,
-        assumptionNote: null,
-        startSec: 5,
-        endSec: 17,
-        durationSeconds: 12,
-        distanceMeters: 0,
-        costKrw: 0,
-        fromLabel: { en: 'Resident Home (Model)', ko: '주민의 집 (모형)' },
-        toLabel: { en: '119 Emergency Dispatch', ko: '119 구급상황실' },
-        path3d: [
-          [0, 0, 0],
-          [10, 0, 10],
-        ],
-        reason: { en: 'Request 119 transport authorization.', ko: '119 연결 및 이송 방식 확인.' },
-        messageToResident: { en: 'Connected to 119 dispatch.', ko: '119 구급상황실과 연결했습니다.' },
-      },
-      {
-        stepIndex: 3,
-        kind: 'medical_contact',
-        actorId: 'medical_on_call_staff',
-        actorLabel: { en: 'On-Call Medical Staff', ko: '고흥종합병원 당직 의료진' },
-        actionId: 'on_call_staff',
-        actionLabel: { en: 'Connect with On-Call Medical Staff', ko: '고흥종합병원 당직 의료진 연결' },
-        isSimulatedConnection: true,
-        connectionBadge: { en: 'Simulated Connection', ko: '가상 연결' },
-        assumptionBadge: null,
-        assumptionNote: null,
-        startSec: 6,
-        endSec: 20,
-        durationSeconds: 14,
-        distanceMeters: 0,
-        costKrw: 0,
-        fromLabel: { en: 'Resident Home (Model)', ko: '주민의 집 (모형)' },
-        toLabel: { en: 'Goheung General Hospital', ko: '고흥종합병원' },
-        path3d: [
-          [0, 0, 0],
-          [10, 0, 10],
-        ],
-        reason: { en: 'Pre-notify ER team to shorten handover.', ko: '병원 인계 시간 단축을 위한 사전 알림.' },
-        messageToResident: { en: 'Hospital staff are preparing.', ko: '당직 의료진이 인계를 준비하고 있습니다.' },
-      },
-      {
-        stepIndex: 4,
-        kind: 'product_action',
-        actorId: 'autonomous_car',
-        actorLabel: { en: 'Autonomous Shuttle Car', ko: '무인차' },
-        actionId: 'pickup_at_home',
-        actionLabel: { en: 'Drive to resident driveway', ko: '주민 집 앞 도착' },
-        isSimulatedConnection: false,
-        connectionBadge: null,
-        assumptionBadge: null,
-        assumptionNote: null,
-        startSec: 7,
-        endSec: 102.7,
-        durationSeconds: 95.7,
-        distanceMeters: 876.91,
-        costKrw: 1084,
-        fromLabel: { en: 'Goheung Town Hub', ko: '고흥읍 거점' },
-        toLabel: { en: 'Resident Driveway', ko: '주민 집 진입로 앞' },
-        path3d: [
-          [0, 0, 0],
-          [20, 0, 20],
-        ],
-        reason: { en: 'Dispatch vehicle immediately.', ko: '무인차를 즉시 호출합니다.' },
-        messageToResident: { en: 'An autonomous car is heading to your home.', ko: '무인차가 집 앞으로 이동 중입니다.' },
-      },
-      {
-        stepIndex: 5,
-        kind: 'product_action',
-        actorId: 'home_robot',
-        actorLabel: { en: 'Home Helper Robot', ko: '가정용 로봇' },
-        actionId: 'assist_walking',
-        actionLabel: { en: 'Timed walking support to driveway', ko: '차량 도착 시각 맞춤 부축 이동' },
-        isSimulatedConnection: false,
-        connectionBadge: null,
-        assumptionBadge: null,
-        assumptionNote: null,
-        startSec: 74.2,
-        endSec: 102.7,
-        durationSeconds: 28.5,
-        distanceMeters: 16.4,
-        costKrw: 0,
-        fromLabel: { en: 'Resident Home Interior (Model)', ko: '주민의 집 안 (모형)' },
-        toLabel: { en: 'Resident Driveway Handoff Point', ko: '주민의 집 진입로' },
-        path3d: [
-          [0, 0, 0],
-          [5, 0, 5],
-        ],
-        reason: { en: 'Timed walkout so resident waits 0s outside.', ko: '밤에 밖에서 기다리지 않도록 차량 도착에 맞춰 이동.' },
-        messageToResident: { en: 'Step out right as the vehicle arrives.', ko: '차량 도착 시각에 맞춰 이동합니다.' },
-      },
-      {
-        stepIndex: 6,
-        kind: 'product_action',
-        actorId: 'autonomous_car',
-        actorLabel: { en: 'Autonomous Shuttle Car', ko: '무인차' },
-        actionId: 'transport_to_hospital',
-        actionLabel: { en: 'Road transfer to Goheung General Hospital', ko: '고흥종합병원 도로 이송' },
-        isSimulatedConnection: false,
-        connectionBadge: null,
-        assumptionBadge: null,
-        assumptionNote: null,
-        startSec: 102.7,
-        endSec: 215.2,
-        durationSeconds: 112.5,
-        distanceMeters: 980.4,
-        costKrw: 1117,
-        fromLabel: { en: 'Resident Driveway', ko: '주민 집 진입로 앞' },
-        toLabel: { en: 'Goheung General Hospital', ko: '고흥종합병원' },
-        path3d: [
-          [20, 0, 20],
-          [50, 0, 50],
-        ],
-        reason: { en: 'Depart without waiting for non-essential items.', ko: '지체 없이 병원으로 즉시 출발합니다.' },
-        messageToResident: { en: 'Heading to Goheung General Hospital.', ko: '고흥종합병원으로 이동합니다.' },
-      },
-      {
-        stepIndex: 7,
-        kind: 'hospital_handover',
-        actorId: 'hospital_handover',
-        actorLabel: { en: 'Goheung General Hospital', ko: '고흥종합병원' },
-        actionId: 'er_handover_pre_notified',
-        actionLabel: { en: 'Emergency room handover (shortened)', ko: '응급실 의료진 인계 (사전 알림 단축)' },
-        isSimulatedConnection: true,
-        connectionBadge: { en: 'Simulated Connection', ko: '가상 연결' },
-        assumptionBadge: 'assumption',
-        assumptionNote: {
-          en: 'Assumed shortened handover time with advance notice.',
-          ko: '당직 의료진 사전 알림 시 단축된 인계 시간(가정).',
-        },
-        startSec: 215.2,
-        endSec: 260.2,
-        durationSeconds: 45,
-        distanceMeters: 0,
-        costKrw: 0,
-        fromLabel: { en: 'Goheung General Hospital', ko: '고흥종합병원' },
-        toLabel: { en: 'Goheung General Hospital', ko: '고흥종합병원' },
-        path3d: [[50, 0, 50]],
-        reason: { en: 'Pre-notified ER handover.', ko: '사전 알림 완료로 신속 인계.' },
-        messageToResident: { en: 'Handover completed.', ko: '응급실 인계를 마쳤습니다.' },
-      },
-    ],
-    rejectedAttempts: [
-      {
-        turn: 2,
-        commonClockSec: 8,
-        toolName: 'dispatch_product_action',
-        rawArguments: { product_id: 'delivery_drone', action_id: 'deliver_relief_kit' },
-        reason:
-          'Rejected non-essential action deliver_relief_kit: delaying departure by 94.4 seconds (이 행동을 하면 병원 출발이 94.4초 늦어집니다).',
-      },
-    ],
-    decisionLog: [
-      {
-        seq: 1,
-        turn: 1,
-        commonClockSec: 5,
-        entryType: 'accepted',
-        toolName: 'contact_medical_help',
-        summary: { en: 'Connected 119 (Simulated)', ko: '119 구급상황실 연결(가상 연결)' },
-        detail: '[5.0s -> 17.0s]',
-        isRedecisionAfterRejection: false,
-        linkedStepIndex: 2,
-      },
-      {
-        seq: 2,
-        turn: 1,
-        commonClockSec: 6,
-        entryType: 'accepted',
-        toolName: 'contact_medical_help',
-        summary: { en: 'Alerted on-call staff', ko: '당직 의료진 사전 알림' },
-        detail: '[6.0s -> 20.0s]',
-        isRedecisionAfterRejection: false,
-        linkedStepIndex: 3,
-      },
-      {
-        seq: 3,
-        turn: 1,
-        commonClockSec: 7,
-        entryType: 'accepted',
-        toolName: 'dispatch_product_action',
-        summary: { en: 'Dispatched autonomous_car.pickup_at_home', ko: '무인차 호출' },
-        detail: '95.7s',
-        isRedecisionAfterRejection: false,
-        linkedStepIndex: 4,
-      },
-      {
-        seq: 4,
-        turn: 2,
-        commonClockSec: 8,
-        entryType: 'rejected',
-        toolName: 'dispatch_product_action',
-        summary: {
-          en: 'Rejected delivery_drone.deliver_relief_kit',
-          ko: '행동 거부됨 (delivery_drone.deliver_relief_kit)',
-        },
-        detail:
-          'Rejected non-essential action deliver_relief_kit: delaying departure by 94.4 seconds (이 행동을 하면 병원 출발이 94.4초 늦어집니다).',
-        isRedecisionAfterRejection: false,
-        linkedStepIndex: null,
-      },
-      {
-        seq: 5,
-        turn: 3,
-        commonClockSec: 8,
-        entryType: 'accepted',
-        toolName: 'dispatch_product_action',
-        summary: { en: 'Dispatched home_robot.assist_walking', ko: '가정용 로봇 부축 이동' },
-        detail: '28.5s',
-        isRedecisionAfterRejection: true,
-        linkedStepIndex: 5,
-      },
-      {
-        seq: 6,
-        turn: 3,
-        commonClockSec: 9,
-        entryType: 'accepted',
-        toolName: 'dispatch_product_action',
-        summary: { en: 'Dispatched autonomous_car.transport_to_hospital', ko: '무인차 병원 이송' },
-        detail: '112.5s',
-        isRedecisionAfterRejection: false,
-        linkedStepIndex: 6,
-      },
-      {
-        seq: 7,
-        turn: 4,
-        commonClockSec: 260.2,
-        entryType: 'accepted',
-        toolName: 'finish_assistance',
-        summary: { en: 'Completed hospital handover', ko: '응급실 인계 완료' },
-        detail: '45.0s',
-        isRedecisionAfterRejection: false,
-        linkedStepIndex: 7,
-      },
-    ],
-    totalElapsedSeconds: 260.2,
-    totalCostKrw: 2201,
-    handoverDurationSeconds: 45,
-    onCallPreNotified: true,
-    qaSummary: {
-      allPassed: true,
-      capabilitiesValid: true,
-      trajectoriesValid: true,
-      housesOffRoadsValid: true,
-      commonClockValid: true,
-      noMedicalDiagnosisValid: true,
-      nonEssentialNoDelayValid: true,
-      connected119BeforeMoveValid: true,
-      conditionRulesValid: true,
-      handoverSpeedupValid: true,
-      residentNoOutdoorWaitValid: true,
-      violations: [],
-    },
+    ...resp,
+    carryOverElapsedSeconds: Math.round(carrySec * 10) / 10,
+    carryOverCostKrw: carryCost,
+    cumulativeElapsedSeconds: Math.round((carrySec + resp.totalElapsedSeconds) * 10) / 10,
+    cumulativeCostKrw: carryCost + resp.totalCostKrw,
   };
 }
 
-function loadBootstrapFixture(
-  scenarioId = 'goheung_2035_ideal_night_a',
-  savedReplay: SimulationResponse | null = null,
-): BootstrapResponse {
+function loadFullBootstrapFixture(): BootstrapResponse {
+  const world = JSON.parse(
+    readFileSync(path.join(ROOT, 'data/worlds/goheung/2035-ideal.json'), 'utf-8'),
+  ) as WorldData;
   const region = JSON.parse(readFileSync(path.join(ROOT, 'data/regions/goheung/region.json'), 'utf-8'));
-  const scenario = loadScenarioJson(scenarioId);
-  const catalog = JSON.parse(readFileSync(path.join(ROOT, 'data/products/catalog.json'), 'utf-8'));
+  const scenario = JSON.parse(
+    readFileSync(path.join(ROOT, 'data/scenarios/goheung_2035_ideal_night_a.json'), 'utf-8'),
+  ) as ScenarioConfig;
   const map = JSON.parse(readFileSync(path.join(ROOT, 'data/regions/goheung/map.json'), 'utf-8'));
   const terrain = JSON.parse(readFileSync(path.join(ROOT, 'data/regions/goheung/terrain.json'), 'utf-8'));
+
+  const morning = applyCarry(loadReplay('goheung_2035_ideal_morning'), 0, 0);
+  const afternoon = applyCarry(
+    loadReplay('goheung_2035_ideal_afternoon'),
+    morning.cumulativeElapsedSeconds!,
+    morning.cumulativeCostKrw!,
+  );
+  const evening = applyCarry(
+    loadReplay('goheung_2035_ideal_evening'),
+    afternoon.cumulativeElapsedSeconds!,
+    afternoon.cumulativeCostKrw!,
+  );
+  const nightA = applyCarry(
+    loadReplay('goheung_2035_ideal_night_a'),
+    evening.cumulativeElapsedSeconds!,
+    evening.cumulativeCostKrw!,
+  );
+  const nightB = applyCarry(
+    loadReplay('goheung_2035_ideal_night_b'),
+    evening.cumulativeElapsedSeconds!,
+    evening.cumulativeCostKrw!,
+  );
+  const nightC = applyCarry(
+    loadReplay('goheung_2035_ideal_night_c'),
+    evening.cumulativeElapsedSeconds!,
+    evening.cumulativeCostKrw!,
+  );
+
+  const availableScenarios: ScenarioSummaryItem[] = [
+    {
+      scenarioId: scenario.scenarioId,
+      conditionCode: scenario.conditionCode,
+      conditionBadge: scenario.conditionBadge,
+      mobilitySummary: scenario.conditions.mobilitySummary,
+      weatherSummary: scenario.conditions.weatherSummary,
+      carStandbyLabel: scenario.conditions.carStandby.label,
+      hasSavedReplay: true,
+    },
+  ];
+
   return {
+    world,
     region,
     scenario,
-    availableScenarios: loadAvailableScenarios(),
-    products: catalog.products,
+    availableScenarios,
+    products: world.products,
     map,
     terrain,
-    savedReplay,
+    activeMomentId: 'morning',
+    savedMorningReplay: morning,
+    savedReplay: nightA,
+    savedMomentReplays: {
+      morning,
+      afternoon,
+      evening,
+      night_a: nightA,
+      night_b: nightB,
+      night_c: nightC,
+    },
   };
 }
 
 /**
- * Automated Check 3 (UI Test):
- * Strictly verifies that every time and cost rendered on screen equals the server response values.
+ * Automated Check: Fail if ending / outcome is visible on the first screen (`t = 0`).
+ */
+function assertNoOutcomeOnFirstScreen(
+  container: HTMLElement,
+  serverResult: SimulationResponse,
+  locale: Locale,
+): void {
+  if (
+    container.querySelector('[data-testid="closing-message"]') ||
+    container.querySelector('[data-testid="moment-complete-card"]') ||
+    container.querySelector('[data-testid="day-complete-card"]')
+  ) {
+    throw new Error('Ending / outcome card was rendered on the first screen before playback finished!');
+  }
+  const closingText = locale === 'ko' ? serverResult.closingMessage.ko : serverResult.closingMessage.en;
+  if (closingText && container.textContent?.includes(closingText)) {
+    throw new Error(`Closing ending text ("${closingText}") leaked onto the first screen!`);
+  }
+  for (const step of serverResult.steps) {
+    if (step.startSec > 0.5 && container.querySelector(`[data-step-card="${step.stepIndex}"]`)) {
+      throw new Error(`Future step ${step.stepIndex} (startSec=${step.startSec}s) was revealed prematurely at t=0!`);
+    }
+  }
+}
+
+/**
+ * Automated Check: Fail if any displayed time or cost diverges from server-calculated values.
  */
 function assertDisplayedNumbersMatchServer(
   container: HTMLElement,
@@ -389,12 +136,16 @@ function assertDisplayedNumbersMatchServer(
 ): void {
   const totalTimeEl = container.querySelector<HTMLElement>('[data-testid="total-elapsed-seconds"]');
   const totalCostEl = container.querySelector<HTMLElement>('[data-testid="total-cost-krw"]');
-  if (!totalTimeEl || !totalCostEl) {
+  const cumTimeEl = container.querySelector<HTMLElement>('[data-testid="cumulative-elapsed-seconds"]');
+  const cumCostEl = container.querySelector<HTMLElement>('[data-testid="cumulative-cost-krw"]');
+  if (!totalTimeEl || !totalCostEl || !cumTimeEl || !cumCostEl) {
     throw new Error('Summary time/cost elements missing from DOM');
   }
 
   const expectedTotalTimeText = formatSeconds(serverResult.totalElapsedSeconds, locale);
   const expectedTotalCostText = formatKrw(serverResult.totalCostKrw, locale);
+  const expCumSec = serverResult.cumulativeElapsedSeconds ?? serverResult.totalElapsedSeconds;
+  const expCumCost = serverResult.cumulativeCostKrw ?? serverResult.totalCostKrw;
 
   if (
     Number(totalTimeEl.dataset.rawSeconds) !== serverResult.totalElapsedSeconds ||
@@ -404,7 +155,6 @@ function assertDisplayedNumbersMatchServer(
       `Displayed total time ("${totalTimeEl.textContent}") != server totalElapsedSeconds (${expectedTotalTimeText})`,
     );
   }
-
   if (
     Number(totalCostEl.dataset.rawKrw) !== serverResult.totalCostKrw ||
     totalCostEl.textContent?.trim() !== expectedTotalCostText
@@ -412,6 +162,18 @@ function assertDisplayedNumbersMatchServer(
     throw new Error(
       `Displayed total cost ("${totalCostEl.textContent}") != server totalCostKrw (${expectedTotalCostText})`,
     );
+  }
+  if (
+    Number(cumTimeEl.dataset.rawSeconds) !== expCumSec ||
+    cumTimeEl.textContent?.trim() !== formatSeconds(expCumSec, locale)
+  ) {
+    throw new Error(`Displayed cumulative time != server cumulativeElapsedSeconds (${expCumSec})`);
+  }
+  if (
+    Number(cumCostEl.dataset.rawKrw) !== expCumCost ||
+    cumCostEl.textContent?.trim() !== formatKrw(expCumCost, locale)
+  ) {
+    throw new Error(`Displayed cumulative cost != server cumulativeCostKrw (${expCumCost})`);
   }
 
   for (const step of serverResult.steps) {
@@ -436,15 +198,13 @@ function assertDisplayedNumbersMatchServer(
   }
 }
 
-/**
- * Automated Check [6.5]:
- * Fails immediately if opening the page or switching scenarios calls POST /api/simulate (Gemini).
- */
-function assertNoGeminiCallWithoutExplicitClick(calls: Array<{ url: string; method: string }>): void {
-  const liveCalls = calls.filter((c) => c.url.includes('/api/simulate'));
+function assertNoGeminiCallOnDefaultLoadOrReplay(calls: Array<{ url: string; method: string }>): void {
+  const liveCalls = calls.filter(
+    (c) => c.url.includes('/api/simulate') || c.url.includes('/api/simulate-moment'),
+  );
   if (liveCalls.length > 0) {
     throw new Error(
-      `Opening the page or switching scenarios triggered ${liveCalls.length} Gemini call(s) to /api/simulate!`,
+      `Opening the page or replaying default day triggered ${liveCalls.length} Gemini call(s)!`,
     );
   }
 }
@@ -453,88 +213,127 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe('UI Display Verification (A/B/C Selector, Saved-Only Page Open, Chronological Rejections & Server Parity)', () => {
-  it('renders English by default, switches to Korean, shows chronological rejection + re-decision, and matches server numbers', () => {
+describe('Step 7 Full-Day Experience UI (Morning -> Afternoon -> Evening -> Night)', () => {
+  it('hides ending on first screen, separates 3 tabs cleanly, switches EN/KO, and matches all server numbers', () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
-    const serverSim = buildMockSimulationFixture('goheung_2035_ideal_night_a');
-    const bootstrap = loadBootstrapFixture('goheung_2035_ideal_night_a', serverSim);
+    const bootstrap = loadFullBootstrapFixture();
+    const morningSim: SimulationResponse = {
+      ...bootstrap.savedMomentReplays!['morning'],
+      decisionLog: [
+        {
+          seq: 1,
+          turn: 1,
+          commonClockSec: 0,
+          entryType: 'rejected',
+          toolName: 'dispatch_product_action',
+          summary: {
+            en: 'Rejected autonomous_tractor.transport_person',
+            ko: '행동 거부됨 (autonomous_tractor.transport_person)',
+          },
+          detail: 'Autonomous farm machine cannot transport a person.',
+          isRedecisionAfterRejection: false,
+          linkedStepIndex: null,
+        },
+        {
+          seq: 2,
+          turn: 2,
+          commonClockSec: 0,
+          entryType: 'accepted',
+          toolName: 'dispatch_product_action',
+          summary: {
+            en: 'Dispatched autonomous_tractor.till_field',
+            ko: '자율 농기계 실행: 밭 갈기',
+          },
+          detail: '222.0s',
+          isRedecisionAfterRejection: true,
+          linkedStepIndex: 1,
+        },
+      ],
+    };
 
-    const view = new AppView(host, bootstrap, serverSim, {
-      onSelectScenario: async () => {},
+    const view = new AppView(host, bootstrap, morningSim, {
+      onSelectMoment: async () => {},
+      onSelectChoice: async () => {},
+      onAskQuestion: async () => {},
       onRunLiveGemini: async () => {},
-      onReplaySaved: async () => {},
     });
+    view.pause();
 
-    // 1. English default + Post-2027 prediction banner + A/B/C tabs + model & date badge
+    // 1. First screen check: English default, bright daytime theme (NOT night), NO ending/outcome visible at t=0!
     expect(view.getLocale()).toBe('en');
-    expect(host.querySelector('[data-testid="scenario-tab-A"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="scenario-tab-B"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="scenario-tab-C"]')).not.toBeNull();
+    expect(host.querySelector('#day-shell-root')!.classList.contains('day-shell--night')).toBe(false);
+    expect(host.querySelector('[data-testid="arrival-headline"]')!.textContent).toContain('Goheung, 2035');
+    assertNoOutcomeOnFirstScreen(host, morningSim, 'en');
 
-    const sourceBadge = host.querySelector('[data-testid="execution-source-badge"]')!;
-    expect(sourceBadge.textContent).toContain(serverSim.modelUsed);
-    if (serverSim.executedAtDate) {
-      expect(sourceBadge.textContent).toContain(serverSim.executedAtDate);
+    // Negative check: injecting closingMessage onto first screen MUST fail our automated check!
+    const fakeLeak = document.createElement('div');
+    fakeLeak.dataset.testid = 'closing-message';
+    host.appendChild(fakeLeak);
+    expect(() => assertNoOutcomeOnFirstScreen(host, morningSim, 'en')).toThrow(/rendered on the first screen/);
+    fakeLeak.remove();
+
+    // 2. AI log, Gantt schedule, and OSM table MUST NOT be visible in Tab 1 or Tab 2!
+    expect(host.querySelector('[data-testid="chronological-log"]')).toBeNull();
+    expect(host.querySelector('[data-testid="gantt-schedule"]')).toBeNull();
+    expect(host.querySelector('[data-testid="osm-verification-table"]')).toBeNull();
+
+    // Tab 2: shows temporary human-authored notice + facilities + all 5 products from 2035-ideal.json
+    host.querySelector<HTMLButtonElement>('[data-testid="tab-tech-cost"]')!.click();
+    expect(host.querySelector('[data-testid="world-temp-badge"]')!.textContent).toContain('Temporary');
+    expect(host.querySelector('[data-testid="facility-card-farmland_goheung_01"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="product-card-autonomous_tractor"]')).not.toBeNull();
+
+    // Ensure no unbuilt feature buttons (other regions, other years, reality mode) appear on screen
+    const buttonTexts = Array.from(host.querySelectorAll('button')).map((b) => b.textContent || '');
+    for (const btnTxt of buttonTexts) {
+      expect(btnTxt).not.toMatch(/Hadong|Jeongseon|하동|정선|Reality Mode|현실 버전|2045/);
     }
 
-    const predBtn = host.querySelector<HTMLButtonElement>('[data-testid="prediction-banner-btn"]')!;
-    expect(predBtn.textContent).toContain('Post-2027 scenes are AI predictions');
+    // Tab 3: shows AI decision/rejection/re-decision log, Gantt schedule, model/date badge, and OSM table!
+    host.querySelector<HTMLButtonElement>('[data-testid="tab-ai-sources"]')!.click();
+    expect(host.querySelector('[data-testid="gantt-schedule"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="osm-verification-table"]')).not.toBeNull();
+    const logEl = host.querySelector<HTMLElement>('[data-testid="chronological-log"]')!;
+    const rejEl = logEl.querySelector<HTMLElement>('[data-testid^="decision-rejected-"]')!;
+    const redecEl = logEl.querySelector<HTMLElement>('[data-testid="redecision-badge"]')!;
+    expect(rejEl.compareDocumentPosition(redecEl) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    predBtn.click();
-    const dlg = host.querySelector<HTMLDialogElement>('#prediction-dialog')!;
-    expect(dlg.hasAttribute('open')).toBe(true);
-    expect(dlg.textContent).toContain('Why 2035 Goheung is predicted this way');
+    // 3. Return to Tab 1, advance clock to end of morning -> outcome & server numbers appear and match 100%!
+    host.querySelector<HTMLButtonElement>('[data-testid="tab-my-day"]')!.click();
+    view.setClock(morningSim.totalElapsedSeconds);
+    expect(host.querySelector('[data-testid="closing-message"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="next-moment-btn"]')).not.toBeNull();
+    expect(host.querySelector('[data-testid="day-complete-card"]')).toBeNull();
+    assertDisplayedNumbersMatchServer(host, morningSim, 'en');
 
-    const simBadgesEn = host.querySelectorAll('[data-testid="simulated-connection-badge"]');
-    expect(simBadgesEn.length).toBeGreaterThanOrEqual(2);
-    expect(simBadgesEn[0].textContent).toBe('Simulated Connection');
-
-    assertDisplayedNumbersMatchServer(host, serverSim, 'en');
-
-    // 2. Verify chronological order: if there is a rejected entry followed by a re-decision, rejected appears earlier in DOM
-    if (serverSim.decisionLog.some((d) => d.entryType === 'rejected') && serverSim.decisionLog.some((d) => d.isRedecisionAfterRejection)) {
-      const logEl = host.querySelector<HTMLElement>('[data-testid="chronological-log"]')!;
-      const rejectedCard = logEl.querySelector<HTMLElement>('[data-testid^="decision-rejected-"]')!;
-      const redecidedBadge = logEl.querySelector<HTMLElement>('[data-testid="redecision-badge"]')!;
-      expect(rejectedCard).not.toBeNull();
-      expect(redecidedBadge).not.toBeNull();
-      const rel = rejectedCard.compareDocumentPosition(redecidedBadge);
-      expect(rel & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    }
-
-    // 3. Toggle to Korean and verify Korean labels + exact server numbers parity
+    // 4. Toggle to Korean, check prediction dialog & Korean parity
     host.querySelector<HTMLButtonElement>('[data-testid="lang-toggle"]')!.click();
     expect(view.getLocale()).toBe('ko');
-    expect(host.querySelector('[data-testid="prediction-banner-btn"]')!.textContent).toContain(
-      '2027년 이후는 AI의 예측입니다',
-    );
-    expect(host.querySelector('[data-testid="run-gemini-btn"]')!.textContent).toContain('마을 AI 실행');
-    expect(host.querySelector('[data-testid="simulated-connection-badge"]')!.textContent).toBe('가상 연결');
-    expect(host.querySelector('[data-testid="product-card-autonomous_car"]')!.textContent).toContain('계획');
-    expect(host.querySelector('[data-testid="product-card-autonomous_car"]')!.textContent).toContain('가정');
-    expect(host.querySelector('[data-testid="house-model-legend"]')!.textContent).toContain('모형');
+    expect(host.querySelector('[data-testid="arrival-headline"]')!.textContent).toContain('2035년 고흥');
+    const predBtn = host.querySelector<HTMLButtonElement>('[data-testid="prediction-banner-btn"]')!;
+    expect(predBtn.textContent).toContain('2027년 이후는 AI의 예측입니다');
+    predBtn.click();
+    expect(host.querySelector<HTMLDialogElement>('#prediction-dialog')!.hasAttribute('open')).toBe(true);
 
-    assertDisplayedNumbersMatchServer(host, serverSim, 'ko');
+    assertDisplayedNumbersMatchServer(host, morningSim, 'ko');
 
-    // 4. Negative check: tampering with any displayed time or cost MUST fail verification!
-    const totalCostDom = host.querySelector<HTMLElement>('[data-testid="total-cost-krw"]')!;
-    totalCostDom.textContent = '9,999원';
-    expect(() => assertDisplayedNumbersMatchServer(host, serverSim, 'ko')).toThrow(/Displayed total cost/);
+    // Negative check: tampering with displayed cost MUST throw!
+    host.querySelector<HTMLElement>('[data-testid="total-cost-krw"]')!.textContent = '99,999원';
+    expect(() => assertDisplayedNumbersMatchServer(host, morningSim, 'ko')).toThrow(/Displayed total cost/);
 
     view.dispose();
     host.remove();
   });
 
-  it('opening the page and switching A/B/C scenarios NEVER calls Gemini (/api/simulate); clicking Run Village AI DOES call it', async () => {
+  it('replays all 4 moments continuously (Morning -> Afternoon -> Evening -> Night + B/C) with ZERO Gemini calls, dark theme ONLY at night, and shows full-day + monthly living cost at end of day', async () => {
     const host = document.createElement('div');
     document.body.appendChild(host);
 
     const recordedCalls: Array<{ url: string; method: string }> = [];
-    const simA = buildMockSimulationFixture('goheung_2035_ideal_night_a');
-    const simB = buildMockSimulationFixture('goheung_2035_ideal_night_b');
-    const simC = buildMockSimulationFixture('goheung_2035_ideal_night_c');
+    const bootstrap = loadFullBootstrapFixture();
+    const replays = bootstrap.savedMomentReplays!;
 
     vi.stubGlobal(
       'fetch',
@@ -544,16 +343,13 @@ describe('UI Display Verification (A/B/C Selector, Saved-Only Page Open, Chronol
         recordedCalls.push({ url, method });
 
         if (url.startsWith('/api/bootstrap')) {
-          const parsed = new URL(url, 'http://localhost');
-          const sid = parsed.searchParams.get('scenarioId') || 'goheung_2035_ideal_night_a';
-          const saved = sid.endsWith('_b') ? simB : sid.endsWith('_c') ? simC : simA;
-          return new Response(JSON.stringify(loadBootstrapFixture(sid, saved)), {
+          return new Response(JSON.stringify(bootstrap), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
         }
-        if (url === '/api/simulate' && method === 'POST') {
-          return new Response(JSON.stringify({ ...simA, executionSource: 'live_gemini' }), {
+        if (url === '/api/simulate-moment' && method === 'POST') {
+          return new Response(JSON.stringify({ ...replays['morning'], executionSource: 'live_gemini' }), {
             status: 200,
             headers: { 'Content-Type': 'application/json' },
           });
@@ -562,40 +358,77 @@ describe('UI Display Verification (A/B/C Selector, Saved-Only Page Open, Chronol
       }),
     );
 
-    // 1. Mount page -> ONLY GET /api/bootstrap may run; ZERO Gemini calls!
     const { view } = await mountSimulatorApp(host, { enable3d: false });
-    assertNoGeminiCallWithoutExplicitClick(recordedCalls);
-    expect(recordedCalls.length).toBe(1);
-    expect(recordedCalls[0].url).toContain('/api/bootstrap');
+    view.pause();
+    assertNoGeminiCallOnDefaultLoadOrReplay(recordedCalls);
 
-    // 2. Switch to Scenario B and Scenario C -> STILL ZERO Gemini calls!
-    host.querySelector<HTMLButtonElement>('[data-testid="scenario-tab-B"]')!.click();
+    // Morning finish -> click Continue to Afternoon
+    view.setClock(replays['morning'].totalElapsedSeconds);
+    assertDisplayedNumbersMatchServer(host, replays['morning'], 'en');
+    host.querySelector<HTMLButtonElement>('[data-testid="next-moment-btn"]')!.click();
+    await vi.waitFor(() => expect(view.getActiveMomentId()).toBe('afternoon'));
+    expect(host.querySelector('#day-shell-root')!.classList.contains('day-shell--night')).toBe(false);
+
+    // Afternoon finish -> verify carry-over & cumulative match, click Continue to Evening
+    view.pause();
+    assertNoOutcomeOnFirstScreen(host, replays['afternoon'], 'en');
+    view.setClock(replays['afternoon'].totalElapsedSeconds);
+    assertDisplayedNumbersMatchServer(host, replays['afternoon'], 'en');
+    host.querySelector<HTMLButtonElement>('[data-testid="next-moment-btn"]')!.click();
+    await vi.waitFor(() => expect(view.getActiveMomentId()).toBe('evening'));
+    expect(host.querySelector('#day-shell-root')!.classList.contains('day-shell--night')).toBe(false);
+
+    // Evening finish -> verify carry-over & cumulative match, click Continue to Night
+    view.pause();
+    assertNoOutcomeOnFirstScreen(host, replays['evening'], 'en');
+    view.setClock(replays['evening'].totalElapsedSeconds);
+    assertDisplayedNumbersMatchServer(host, replays['evening'], 'en');
+    host.querySelector<HTMLButtonElement>('[data-testid="next-moment-btn"]')!.click();
+    await vi.waitFor(() => expect(view.getActiveMomentId()).toBe('night'));
+
+    // ONLY at Night does the nocturnal theme activate!
+    expect(host.querySelector('#day-shell-root')!.classList.contains('day-shell--night')).toBe(true);
+    view.pause();
+    assertNoOutcomeOnFirstScreen(host, replays['night_a'], 'en');
+
+    // Night "Other Conditions (B · C)" toggle reveals B and C and replays them with ZERO Gemini calls!
+    expect(host.querySelector('[data-testid="choice-btn-goheung_2035_ideal_night_b"]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-testid="toggle-other-conditions-btn"]')!.click();
+    const btnB = host.querySelector<HTMLButtonElement>('[data-testid="choice-btn-goheung_2035_ideal_night_b"]')!;
+    expect(btnB).not.toBeNull();
+    btnB.click();
     await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="active-condition-badge"]')!.textContent).toContain('B');
-      expect(host.querySelector<HTMLButtonElement>('[data-testid="scenario-tab-C"]')!.disabled).toBe(false);
+      view.setClock(replays['night_b'].totalElapsedSeconds);
+      assertDisplayedNumbersMatchServer(host, replays['night_b'], 'en');
     });
-    assertNoGeminiCallWithoutExplicitClick(recordedCalls);
 
-    host.querySelector<HTMLButtonElement>('[data-testid="scenario-tab-C"]')!.click();
+    // Switch back to default Condition A and finish the full day -> End-of-Day card appears!
+    host.querySelector<HTMLButtonElement>('[data-testid="choice-btn-goheung_2035_ideal_night_a"]')!.click();
     await vi.waitFor(() => {
-      expect(host.querySelector('[data-testid="active-condition-badge"]')!.textContent).toContain('C');
-      expect(host.querySelector<HTMLButtonElement>('[data-testid="run-gemini-btn"]')!.disabled).toBe(false);
+      view.setClock(replays['night_a'].totalElapsedSeconds);
+      assertDisplayedNumbersMatchServer(host, replays['night_a'], 'en');
+      expect(host.querySelector('[data-testid="day-complete-card"]')).not.toBeNull();
     });
-    expect(recordedCalls.length).toBe(3);
-    assertNoGeminiCallWithoutExplicitClick(recordedCalls);
 
-    // Negative check on our guard: if /api/simulate had been called on page open, guard MUST fail!
-    expect(() =>
-      assertNoGeminiCallWithoutExplicitClick([
-        ...recordedCalls,
-        { url: '/api/simulate', method: 'POST' },
-      ]),
-    ).toThrow(/triggered 1 Gemini call/);
+    const fullDayTimeEl = host.querySelector<HTMLElement>('[data-testid="full-day-total-seconds"]')!;
+    const fullDayCostEl = host.querySelector<HTMLElement>('[data-testid="full-day-total-cost-krw"]')!;
+    const monthlyEl = host.querySelector<HTMLElement>('[data-testid="full-day-monthly-living-krw"]')!;
+    expect(Number(fullDayTimeEl.dataset.rawSeconds)).toBe(replays['night_a'].cumulativeElapsedSeconds);
+    expect(Number(fullDayCostEl.dataset.rawKrw)).toBe(replays['night_a'].cumulativeCostKrw);
+    expect(Number(monthlyEl.dataset.rawKrw)).toBe(bootstrap.world.monthlyLivingCost.amountKrw);
 
-    // 3. Clicking "Run Village AI" explicitly calls POST /api/simulate once!
-    host.querySelector<HTMLButtonElement>('[data-testid="run-gemini-btn"]')!.click();
+    // Entire 4-moment default day + B/C switching made ZERO Gemini calls!
+    assertNoGeminiCallOnDefaultLoadOrReplay(recordedCalls);
+
+    // Asking a direct question DOES invoke POST /api/simulate-moment
+    const qInput = host.querySelector<HTMLInputElement>('[data-testid="question-input"]')!;
+    qInput.value = 'Can 119 connect when I live alone?';
+    qInput.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLFormElement>('#question-form-el')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
     await vi.waitFor(() => {
-      expect(recordedCalls.filter((c) => c.url === '/api/simulate' && c.method === 'POST').length).toBe(1);
+      expect(recordedCalls.filter((c) => c.url === '/api/simulate-moment').length).toBe(1);
     });
 
     view.dispose();

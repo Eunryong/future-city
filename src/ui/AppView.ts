@@ -1,5 +1,7 @@
 import type { components } from '../types';
 import {
+  MOMENT_SHORT_LABELS,
+  MOMENT_SPOT_CAM_LABELS,
   UI_STRINGS,
   basisLabel,
   formatClockMmSs,
@@ -7,17 +9,22 @@ import {
   formatSeconds,
   pickText,
   type Locale,
+  type MomentId,
 } from '../i18n/messages';
 import type { CameraPreset } from '../scene/VillageScene';
 
 type BootstrapResponse = components['schemas']['BootstrapResponse'];
 type SimulationResponse = components['schemas']['SimulationResponse'];
 type SimulationStep = components['schemas']['SimulationStep'];
+type DayMomentConfig = components['schemas']['DayMomentConfig'];
+
+export type InspectorTab = 'my-day' | 'tech-cost' | 'ai-sources';
 
 export interface AppViewCallbacks {
-  onSelectScenario: (scenarioId: string) => Promise<void>;
-  onRunLiveGemini: () => Promise<void>;
-  onReplaySaved: () => Promise<void>;
+  onSelectMoment: (momentId: MomentId) => Promise<void>;
+  onSelectChoice: (momentId: MomentId, choiceId: string) => Promise<void>;
+  onAskQuestion: (momentId: MomentId, question: string) => Promise<void>;
+  onRunLiveGemini: (momentId: MomentId) => Promise<void>;
   onLocaleChange?: (locale: Locale) => void;
   onClockChange?: (clockSec: number) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
@@ -26,18 +33,26 @@ export interface AppViewCallbacks {
 export class AppView {
   private readonly root: HTMLElement;
   private bootstrap: BootstrapResponse;
+  private activeMomentId: MomentId = 'morning';
   private simulation: SimulationResponse | null;
   private readonly callbacks: AppViewCallbacks;
 
   private locale: Locale = 'en';
+  private activeTab: InspectorTab = 'my-day';
+  private cameraPreset: CameraPreset = 'follow';
   private isBusy = false;
   private isPlaying = true;
-  private speedMultiplier = 10;
+  private speedMultiplier = 4;
   private currentClockSec = 0;
-  private cameraPreset: CameraPreset = 'overview';
+  private lastRenderedStepCount = -1;
+  private lastRenderedFinished = false;
+  private questionDraft = '';
+  private showOtherNightConditions = false;
+
   private playbackRaf = 0;
   private lastTickMs = 0;
 
+  private shellEl: HTMLElement | null = null;
   private viewportSlot: HTMLElement | null = null;
   private dialogEl: HTMLDialogElement | null = null;
 
@@ -49,6 +64,7 @@ export class AppView {
   ) {
     this.root = root;
     this.bootstrap = bootstrap;
+    this.activeMomentId = bootstrap.activeMomentId || 'morning';
     this.simulation = initialSimulation;
     this.callbacks = callbacks;
 
@@ -57,14 +73,25 @@ export class AppView {
   }
 
   public getViewportElement(): HTMLElement {
-    if (!this.viewportSlot) {
-      throw new Error('Viewport element not mounted');
-    }
+    if (!this.viewportSlot) throw new Error('Viewport element not mounted');
     return this.viewportSlot;
   }
 
   public getLocale(): Locale {
     return this.locale;
+  }
+
+  public getActiveMomentId(): MomentId {
+    return this.activeMomentId;
+  }
+
+  public getActiveTab(): InspectorTab {
+    return this.activeTab;
+  }
+
+  public setActiveTab(tab: InspectorTab): void {
+    this.activeTab = tab;
+    this.updateDynamicContent();
   }
 
   public setLocale(locale: Locale): void {
@@ -74,28 +101,43 @@ export class AppView {
     this.updateDynamicContent();
   }
 
-  public setBootstrapAndSimulation(bootstrap: BootstrapResponse, sim: SimulationResponse | null): void {
-    this.bootstrap = bootstrap;
+  public setMomentAndSimulation(
+    momentId: MomentId,
+    sim: SimulationResponse | null,
+    resetClock = true,
+  ): void {
+    this.activeMomentId = momentId;
     this.simulation = sim;
-    this.currentClockSec = 0;
-    this.isPlaying = Boolean(sim);
-    this.callbacks.onClockChange?.(0);
-    this.updateDynamicContent();
-  }
-
-  public setSimulation(sim: SimulationResponse | null, resetClock = true): void {
-    this.simulation = sim;
+    if (
+      momentId === 'night' &&
+      sim?.choiceId &&
+      sim.choiceId !== 'goheung_2035_ideal_night_a'
+    ) {
+      this.showOtherNightConditions = true;
+    }
     if (resetClock) {
       this.currentClockSec = 0;
-      this.isPlaying = Boolean(sim);
+      this.lastRenderedStepCount = -1;
+      this.lastRenderedFinished = false;
+      this.isPlaying = Boolean(sim && !sim.refusedUnrelatedQuestion);
       this.callbacks.onClockChange?.(0);
     }
     this.updateDynamicContent();
   }
 
+  public setSimulation(sim: SimulationResponse | null, resetClock = true): void {
+    this.setMomentAndSimulation(this.activeMomentId, sim, resetClock);
+  }
+
   public setBusy(busy: boolean): void {
     this.isBusy = busy;
     this.updateDynamicContent();
+  }
+
+  public setCameraPresetUI(preset: CameraPreset): void {
+    this.cameraPreset = preset;
+    this.callbacks.onCameraPresetChange?.(preset);
+    this.renderCameraBar();
   }
 
   public setClock(sec: number): void {
@@ -105,22 +147,50 @@ export class AppView {
     this.updateClockDependentDom();
   }
 
+  public pause(): void {
+    this.isPlaying = false;
+    this.renderSubtitleDeck();
+  }
+
+  private getCurrentMomentConfig(): DayMomentConfig {
+    return (
+      this.bootstrap.world.moments.find((m) => m.momentId === this.activeMomentId) ||
+      this.bootstrap.world.moments[0]
+    );
+  }
+
+  private isMomentFinished(): boolean {
+    const sim = this.simulation;
+    if (!sim || sim.refusedUnrelatedQuestion || sim.totalElapsedSeconds <= 0) return false;
+    return this.currentClockSec >= sim.totalElapsedSeconds - 0.05;
+  }
+
+  private revealedSteps(): SimulationStep[] {
+    const sim = this.simulation;
+    if (!sim || this.currentClockSec <= 0.05) return [];
+    return sim.steps.filter((s) => s.startSec <= this.currentClockSec + 0.01);
+  }
+
   private renderShell(): void {
     this.root.innerHTML = `
-      <div class="observatory">
-        <header class="topbar" id="topbar-slot"></header>
-        <nav class="scenario-bar" id="scenario-bar-slot" aria-label="Scenario Condition Selector"></nav>
+      <div class="day-shell" id="day-shell-root">
+        <header class="arrival-header" id="header-slot"></header>
+        <div class="moment-stepper" id="moment-stepper-slot"></div>
 
-        <main class="workspace">
-          <section class="stage-col">
+        <main class="day-main">
+          <section class="village-stage">
             <div class="viewport-wrap" id="village-viewport">
               <div class="camera-bar" id="camera-bar-slot"></div>
+              <div class="moment-pill-overlay" id="moment-pill-slot"></div>
               <div class="map-legend-overlay" id="map-legend-slot"></div>
             </div>
-            <div class="clock-deck" id="clock-deck-slot"></div>
+            <div class="subtitle-deck" id="subtitle-deck-slot"></div>
           </section>
 
-          <aside class="inspector-col" id="inspector-slot"></aside>
+          <aside class="side-panel">
+            <nav class="tab-strip" id="tab-strip-slot" role="tablist"></nav>
+            <div class="tab-body" id="tab-body-slot"></div>
+          </aside>
         </main>
 
         <footer class="attribution-footer" id="footer-slot"></footer>
@@ -131,6 +201,7 @@ export class AppView {
       </div>
     `;
 
+    this.shellEl = this.root.querySelector<HTMLElement>('#day-shell-root');
     this.viewportSlot = this.root.querySelector<HTMLElement>('#village-viewport');
     this.dialogEl = this.root.querySelector<HTMLDialogElement>('#prediction-dialog');
 
@@ -172,93 +243,127 @@ export class AppView {
     return `${t.sourceFixture} · ${sim.modelUsed}`;
   }
 
-  private renderChronologicalTimeline(sim: SimulationResponse): string {
+  private renderCameraBar(): void {
     const t = UI_STRINGS[this.locale];
-    const stepByIdx = new Map<number, SimulationStep>(sim.steps.map((s) => [s.stepIndex, s]));
-    const renderedStepIndices = new Set<number>();
-
-    // Always show initial Step 1 (Health Watch alert at 0s -> 5s) first if not linked in decisionLog
-    const cards: string[] = [];
-    const watchStep = sim.steps[0];
-    if (watchStep && !sim.decisionLog.some((d) => d.linkedStepIndex === watchStep.stepIndex)) {
-      renderedStepIndices.add(watchStep.stepIndex);
-      cards.push(this.renderStepCard(watchStep, false));
-    }
-
-    for (const entry of sim.decisionLog) {
-      if (entry.entryType === 'rejected') {
-        cards.push(`
-          <article class="step-item step-item--rejected" data-testid="decision-rejected-${entry.seq}">
-            <div class="step-item__head">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="badge badge--rejected">${t.badgeRejected}</span>
-                <span class="step-item__actor">${pickText(entry.summary, this.locale)}</span>
-              </div>
-              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
-            </div>
-            <p class="step-item__reason" style="color:var(--accent-coral);">${entry.detail}</p>
-          </article>
-        `);
-      } else if (entry.entryType === 'estimate') {
-        cards.push(`
-          <article class="step-item step-item--estimate" data-testid="decision-estimate-${entry.seq}">
-            <div class="step-item__head">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span class="badge badge--plan">${t.badgeEstimate}</span>
-                <span>${pickText(entry.summary, this.locale)}</span>
-              </div>
-              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
-            </div>
-            ${entry.detail ? `<p class="step-item__reason">${entry.detail}</p>` : ''}
-          </article>
-        `);
-      } else if (entry.entryType === 'accepted') {
-        if (entry.linkedStepIndex !== null && entry.linkedStepIndex !== undefined) {
-          const linked = stepByIdx.get(entry.linkedStepIndex);
-          if (linked && !renderedStepIndices.has(linked.stepIndex)) {
-            renderedStepIndices.add(linked.stepIndex);
-            cards.push(this.renderStepCard(linked, entry.isRedecisionAfterRejection));
-
-            // If 119 also spawned ambulance_dispatch steps right after it, render them immediately in order
-            if (linked.kind === 'medical_contact' && linked.actionId === '119') {
-              for (const s of sim.steps) {
-                if (s.kind === 'ambulance_dispatch' && !renderedStepIndices.has(s.stepIndex)) {
-                  renderedStepIndices.add(s.stepIndex);
-                  cards.push(this.renderStepCard(s, false));
-                }
-              }
-            }
-            continue;
-          }
-        }
-        // Non-step accepted entry (e.g., report_incident_scene)
-        cards.push(`
-          <article class="step-item step-item--estimate" data-testid="decision-accepted-meta-${entry.seq}">
-            <div class="step-item__head">
-              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                ${entry.isRedecisionAfterRejection ? `<span class="badge badge--fact" data-testid="redecision-badge">${t.badgeRedecided}</span>` : ''}
-                <span class="step-item__actor">${pickText(entry.summary, this.locale)}</span>
-              </div>
-              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
-            </div>
-          </article>
-        `);
-      }
-    }
-
-    // Ensure any remaining server steps (e.g. if decisionLog was empty in a minimal test fixture) are rendered
-    for (const s of sim.steps) {
-      if (!renderedStepIndices.has(s.stepIndex)) {
-        renderedStepIndices.add(s.stepIndex);
-        cards.push(this.renderStepCard(s, false));
-      }
-    }
-
-    return cards.join('');
+    const camBar = this.root.querySelector<HTMLElement>('#camera-bar-slot');
+    if (!camBar) return;
+    const spotLabel = MOMENT_SPOT_CAM_LABELS[this.activeMomentId][this.locale];
+    const presets: { id: CameraPreset; label: string }[] = [
+      { id: 'follow', label: t.camFollow },
+      { id: 'home', label: t.camHome },
+      { id: 'field', label: spotLabel },
+      { id: 'map', label: t.camMap },
+    ];
+    camBar.innerHTML = presets
+      .map(
+        (p) =>
+          `<button type="button" class="btn ${this.cameraPreset === p.id ? 'btn--active' : ''}" data-cam="${p.id}" data-testid="cam-btn-${p.id}">${p.label}</button>`,
+      )
+      .join('');
+    camBar.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = btn.dataset.cam as CameraPreset;
+        this.cameraPreset = preset;
+        this.callbacks.onCameraPresetChange?.(preset);
+        this.renderCameraBar();
+      });
+    });
   }
 
-  private renderStepCard(s: SimulationStep, isRedecision: boolean): string {
+  private computeCurrentSubtitle(): { actorTag: string; text: string } {
+    const sim = this.simulation;
+    const world = this.bootstrap.world;
+    if (!sim) {
+      return {
+        actorTag: '',
+        text: pickText(world.arrivalIntro.body, this.locale),
+      };
+    }
+    if (sim.refusedUnrelatedQuestion && sim.refusalMessage) {
+      return { actorTag: '', text: pickText(sim.refusalMessage, this.locale) };
+    }
+    if (this.isMomentFinished()) {
+      return { actorTag: '', text: pickText(sim.closingMessage, this.locale) };
+    }
+    if (this.currentClockSec <= 0.2) {
+      return { actorTag: '', text: pickText(sim.incidentSummary, this.locale) };
+    }
+    const activeSteps = sim.steps.filter(
+      (s) => this.currentClockSec >= s.startSec && this.currentClockSec <= s.endSec,
+    );
+    const chosen =
+      activeSteps.find((s) => s.kind === 'resident_action') || activeSteps[activeSteps.length - 1];
+    if (chosen) {
+      return {
+        actorTag: pickText(chosen.actorLabel, this.locale),
+        text: pickText(chosen.messageToResident, this.locale),
+      };
+    }
+    return { actorTag: '', text: pickText(sim.incidentSummary, this.locale) };
+  }
+
+  private renderSubtitleDeck(): void {
     const t = UI_STRINGS[this.locale];
+    const sim = this.simulation;
+    const deck = this.root.querySelector<HTMLElement>('#subtitle-deck-slot');
+    if (!deck) return;
+
+    const sub = this.computeCurrentSubtitle();
+    const maxSec = Math.max(1, sim?.totalElapsedSeconds ?? 1);
+
+    deck.innerHTML = `
+      <p class="subtitle-line" id="live-subtitle-el" data-testid="live-subtitle">
+        ${sub.actorTag ? `<span class="subtitle-actor-tag">${sub.actorTag}</span>` : ''}${sub.text}
+      </p>
+      <div class="thin-bar-row">
+        <button type="button" class="btn" id="btn-play-pause" data-testid="play-pause-btn" ${!sim || sim.refusedUnrelatedQuestion ? 'disabled' : ''}>
+          ${this.isPlaying ? t.pauseBtn : t.playBtn}
+        </button>
+        <button type="button" class="btn" id="btn-restart" data-testid="restart-btn" ${!sim || sim.refusedUnrelatedQuestion ? 'disabled' : ''}>
+          ${t.restartBtn}
+        </button>
+        <input
+          type="range"
+          class="thin-scrubber"
+          id="clock-slider"
+          data-testid="clock-slider"
+          min="0"
+          max="${maxSec}"
+          step="0.5"
+          value="${this.currentClockSec}"
+          aria-label="Timeline"
+          ${!sim || sim.refusedUnrelatedQuestion ? 'disabled' : ''}
+        />
+        <span class="clock-readout" id="clock-readout-text">
+          ${formatClockMmSs(this.currentClockSec)} / ${formatClockMmSs(sim?.totalElapsedSeconds ?? 0)}
+        </span>
+      </div>
+    `;
+
+    deck.querySelector('#btn-play-pause')?.addEventListener('click', () => {
+      if (!sim) return;
+      this.isPlaying = !this.isPlaying;
+      if (this.isPlaying && this.currentClockSec >= sim.totalElapsedSeconds) {
+        this.setClock(0);
+      }
+      this.renderSubtitleDeck();
+    });
+    deck.querySelector('#btn-restart')?.addEventListener('click', () => {
+      this.isPlaying = true;
+      this.setClock(0);
+      this.renderSubtitleDeck();
+    });
+    deck.querySelector<HTMLInputElement>('#clock-slider')?.addEventListener('input', (e) => {
+      this.isPlaying = false;
+      this.setClock(Number((e.target as HTMLInputElement).value));
+      this.renderSubtitleDeck();
+    });
+  }
+
+  private renderStepCard(s: SimulationStep, isRedecision: boolean, includeTestIds: boolean): string {
+    const t = UI_STRINGS[this.locale];
+    const stepDone = !includeTestIds || this.currentClockSec >= s.endSec - 0.05 || this.isMomentFinished();
+    const inProgressLabel = this.locale === 'ko' ? '진행 중' : 'In progress';
     return `
       <article class="step-item" data-step-card="${s.stepIndex}">
         <div class="step-item__head">
@@ -280,254 +385,73 @@ export class AppView {
                 : ''
             }
           </div>
-          <div class="step-item__numbers">
-            <span
-              data-testid="step-duration-${s.stepIndex}"
-              data-raw-seconds="${s.durationSeconds}"
-            >${formatSeconds(s.durationSeconds, this.locale)}</span>
-            <span>·</span>
-            <span
-              data-testid="step-cost-${s.stepIndex}"
-              data-raw-krw="${s.costKrw}"
-            >${formatKrw(s.costKrw, this.locale)}</span>
-          </div>
+          ${
+            stepDone
+              ? `<div class="step-item__numbers">
+                   <span
+                     ${includeTestIds ? `data-testid="step-duration-${s.stepIndex}"` : ''}
+                     data-raw-seconds="${s.durationSeconds}"
+                   >${formatSeconds(s.durationSeconds, this.locale)}</span>
+                   <span>·</span>
+                   <span
+                     ${includeTestIds ? `data-testid="step-cost-${s.stepIndex}"` : ''}
+                     data-raw-krw="${s.costKrw}"
+                   >${formatKrw(s.costKrw, this.locale)}</span>
+                 </div>`
+              : `<span class="badge badge--fact">${inProgressLabel}</span>`
+          }
         </div>
         <div class="step-item__window">
-          [${s.startSec.toFixed(1)}s → ${s.endSec.toFixed(1)}s] · ${pickText(s.actionLabel, this.locale)} · ${pickText(s.fromLabel, this.locale)} → ${pickText(s.toLabel, this.locale)}
+          ${stepDone ? `[${s.startSec.toFixed(1)}s → ${s.endSec.toFixed(1)}s] · ` : ''}${pickText(s.actionLabel, this.locale)}
         </div>
         <p class="step-item__speech">“${pickText(s.messageToResident, this.locale)}”</p>
-        <p class="step-item__reason">${pickText(s.reason, this.locale)}</p>
       </article>
     `;
   }
 
-  private updateDynamicContent(): void {
+  private renderLivedProgressSlot(): string {
     const t = UI_STRINGS[this.locale];
-    const { scenario, availableScenarios, region, products, map } = this.bootstrap;
     const sim = this.simulation;
+    const { world } = this.bootstrap;
+    if (!sim) return '';
 
-    // 1. Topbar
-    const topbar = this.root.querySelector<HTMLElement>('#topbar-slot')!;
-    topbar.innerHTML = `
-      <div class="topbar__identity">
-        <span class="eyebrow">${t.eyebrow}</span>
-        <div class="topbar__title-row">
-          <h1 class="display-title" data-testid="scene-title">${pickText(scenario.title, this.locale)}</h1>
-          <span class="badge badge--sim">${scenario.localClockLabel}</span>
-          <span class="badge badge--assumption" data-testid="active-condition-badge">${pickText(scenario.conditionBadge, this.locale)}</span>
+    if (sim.refusedUnrelatedQuestion && sim.refusalMessage) {
+      return `
+        <div class="step-item" data-testid="unrelated-refusal-card">
+          <p class="step-item__speech" style="margin:0;">${pickText(sim.refusalMessage, this.locale)}</p>
         </div>
-      </div>
-      <div class="topbar__controls">
-        ${
-          scenario.isPost2027Prediction
-            ? `<button type="button" class="btn prediction-pill" id="btn-prediction-why" data-testid="prediction-banner-btn">
-                 <span>${pickText(scenario.predictionBanner, this.locale)}</span>
-                 <span>· ${t.whyPredictionBtn}</span>
-               </button>`
-            : ''
-        }
-        <button type="button" class="btn btn--primary" id="btn-run-gemini" data-testid="run-gemini-btn" ${this.isBusy ? 'disabled' : ''}>
-          ${this.isBusy ? t.runningStatus : t.runGeminiBtn}
-        </button>
-        <button type="button" class="btn" id="btn-replay-saved" data-testid="replay-saved-btn" ${this.isBusy || !this.bootstrap.savedReplay ? 'disabled' : ''}>
-          ${t.replaySavedBtn}
-        </button>
-        <button type="button" class="btn" id="btn-lang-toggle" data-testid="lang-toggle">
-          ${t.langToggleLabel}
-        </button>
-      </div>
-    `;
+      `;
+    }
 
-    topbar.querySelector('#btn-prediction-why')?.addEventListener('click', this.openPredictionDialog);
-    topbar.querySelector('#btn-run-gemini')?.addEventListener('click', () => {
-      void this.callbacks.onRunLiveGemini();
-    });
-    topbar.querySelector('#btn-replay-saved')?.addEventListener('click', () => {
-      void this.callbacks.onReplaySaved();
-    });
-    topbar.querySelector('#btn-lang-toggle')?.addEventListener('click', () => {
-      this.setLocale(this.locale === 'en' ? 'ko' : 'en');
-    });
+    const visibleSteps = this.revealedSteps();
+    const finished = this.isMomentFinished();
+    this.lastRenderedStepCount = visibleSteps.length;
+    this.lastRenderedFinished = finished;
 
-    // 2. Scenario A / B / C selector bar
-    const scenarioBar = this.root.querySelector<HTMLElement>('#scenario-bar-slot')!;
-    scenarioBar.innerHTML = `
-      <div class="scenario-tabs">
-        <strong style="margin-right:4px;">${t.scenarioSelectorLabel}:</strong>
-        ${availableScenarios
-          .map(
-            (item) => `
-            <button
-              type="button"
-              class="btn ${item.scenarioId === scenario.scenarioId ? 'btn--active' : ''}"
-              data-scenario-select="${item.scenarioId}"
-              data-testid="scenario-tab-${item.conditionCode}"
-              ${this.isBusy ? 'disabled' : ''}
-            >
-              ${pickText(item.conditionBadge, this.locale)}
-            </button>
-          `,
-          )
-          .join('')}
-      </div>
-      <div class="scenario-conditions">
-        <span><strong>${t.conditionMobilityLabel}:</strong> ${pickText(scenario.conditions.mobilitySummary, this.locale)}</span>
-        <span><strong>${t.conditionWeatherLabel}:</strong> ${pickText(scenario.conditions.weatherSummary, this.locale)}</span>
-        <span><strong>${t.conditionStandbyLabel}:</strong> ${pickText(scenario.conditions.carStandby.label, this.locale)}</span>
-      </div>
-    `;
-    scenarioBar.querySelectorAll<HTMLButtonElement>('[data-scenario-select]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const nextId = btn.dataset.scenarioSelect;
-        if (nextId && nextId !== scenario.scenarioId) {
-          void this.callbacks.onSelectScenario(nextId);
-        }
-      });
-    });
+    const nextMap: Partial<Record<MomentId, MomentId>> = {
+      morning: 'afternoon',
+      afternoon: 'evening',
+      evening: 'night',
+    };
+    const nextMomentId = nextMap[this.activeMomentId];
 
-    // 3. Camera Bar & Map Legend Overlay
-    const camBar = this.root.querySelector<HTMLElement>('#camera-bar-slot')!;
-    const presets: { id: CameraPreset; label: string }[] = [
-      { id: 'overview', label: t.camOverview },
-      { id: 'resident', label: t.camResident },
-      { id: 'hospital', label: t.camHospital },
-      { id: 'follow', label: t.camFollow },
-    ];
-    camBar.innerHTML = presets
-      .map(
-        (p) =>
-          `<button type="button" class="btn ${this.cameraPreset === p.id ? 'btn--active' : ''}" data-cam="${p.id}">${p.label}</button>`,
-      )
-      .join('');
-    camBar.querySelectorAll<HTMLButtonElement>('[data-cam]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const preset = btn.dataset.cam as CameraPreset;
-        this.cameraPreset = preset;
-        this.callbacks.onCameraPresetChange?.(preset);
-        this.updateDynamicContent();
-      });
-    });
-
-    const legendSlot = this.root.querySelector<HTMLElement>('#map-legend-slot')!;
-    legendSlot.innerHTML = `
-      <span data-testid="house-model-legend">${t.houseLegendBadge}</span>
-      <span>·</span>
-      <span>${t.securityClearedNote}</span>
-    `;
-
-    // 4. Common Simulation Clock Deck
-    const clockDeck = this.root.querySelector<HTMLElement>('#clock-deck-slot')!;
-    const totalSec = Math.max(1, sim?.totalElapsedSeconds ?? 1);
-    clockDeck.innerHTML = sim
-      ? `
-        <div class="clock-deck__header">
-          <div>
-            <strong>${t.commonClockTitle}</strong>
-            <div style="font-size:11px;color:var(--fg-soft)">${t.commonClockHint}</div>
-          </div>
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <span class="clock-readout" id="clock-readout-text"></span>
-            <button type="button" class="btn" id="btn-play-pause">${this.isPlaying ? t.pauseBtn : t.playBtn}</button>
-            <button type="button" class="btn" id="btn-restart">${t.restartBtn}</button>
-            ${[1, 4, 10, 25]
-              .map(
-                (spd) =>
-                  `<button type="button" class="btn ${this.speedMultiplier === spd ? 'btn--active' : ''}" data-spd="${spd}">${spd}×</button>`,
-              )
-              .join('')}
-          </div>
-        </div>
-        <input
-          type="range"
-          class="clock-scrubber"
-          id="clock-slider"
-          min="0"
-          max="${sim.totalElapsedSeconds}"
-          step="0.5"
-          value="${this.currentClockSec}"
-          aria-label="${t.commonClockTitle}"
-        />
-        <div class="gantt-tracks">
-          ${sim.steps
-            .map((s) => {
-              const leftPct = ((s.startSec / totalSec) * 100).toFixed(2);
-              const widthPct = Math.max(1.2, ((s.endSec - s.startSec) / totalSec) * 100).toFixed(2);
-              const barMod =
-                s.kind === 'medical_contact'
-                  ? 'gantt-bar--medical'
-                  : s.kind === 'ambulance_dispatch'
-                    ? 'gantt-bar--ambulance'
-                    : s.kind === 'hospital_handover'
-                      ? 'gantt-bar--handover'
-                      : s.actorId === 'home_robot'
-                        ? 'gantt-bar--robot'
-                        : s.actorId === 'delivery_drone'
-                          ? 'gantt-bar--drone'
-                          : s.actorId === 'health_watch'
-                            ? 'gantt-bar--watch'
-                            : '';
-              return `
-                <div class="gantt-row">
-                  <span class="gantt-row__label">${s.stepIndex}. ${pickText(s.actorLabel, this.locale)}</span>
-                  <div class="gantt-row__lane" data-gantt-lane>
-                    <div class="gantt-bar ${barMod}" style="left:${leftPct}%;width:${widthPct}%"></div>
-                    <div class="gantt-playhead" data-playhead></div>
-                  </div>
-                </div>
-              `;
-            })
-            .join('')}
-        </div>
-      `
-      : `<div style="font-size:13px;color:var(--fg-muted);">${t.noSavedResultTitle} ${t.noSavedResultHint}</div>`;
-
-    clockDeck.querySelector('#btn-play-pause')?.addEventListener('click', () => {
-      if (!sim) return;
-      this.isPlaying = !this.isPlaying;
-      if (this.isPlaying && this.currentClockSec >= sim.totalElapsedSeconds) {
-        this.currentClockSec = 0;
-      }
-      this.updateDynamicContent();
-    });
-    clockDeck.querySelector('#btn-restart')?.addEventListener('click', () => {
-      this.currentClockSec = 0;
-      this.isPlaying = true;
-      this.callbacks.onClockChange?.(0);
-      this.updateDynamicContent();
-    });
-    clockDeck.querySelectorAll<HTMLButtonElement>('[data-spd]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        this.speedMultiplier = Number(btn.dataset.spd || '10');
-        this.updateDynamicContent();
-      });
-    });
-    clockDeck.querySelector<HTMLInputElement>('#clock-slider')?.addEventListener('input', (e) => {
-      this.isPlaying = false;
-      const val = Number((e.target as HTMLInputElement).value);
-      this.setClock(val);
-    });
-
-    // 5. Right Inspector Column
-    const monthlyLiving = region.monthlyLivingCostEstimateKrw[String(scenario.year)]?.[scenario.versionMode];
-    const inspector = this.root.querySelector<HTMLElement>('#inspector-slot')!;
-    inspector.innerHTML = `
+    return `
       ${
-        sim
-          ? `<section class="section-block">
-               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                 <span class="badge ${sim.qaSummary.allPassed ? 'badge--fact' : 'badge--rejected'}" data-testid="qa-status-badge">
-                   ${sim.qaSummary.allPassed ? t.qaBadgePassed : t.qaBadgeFailed}
-                 </span>
-                 <span class="badge badge--plan" data-testid="execution-source-badge">
-                   ${this.renderExecutionSourceBadge(sim)}
-                 </span>
-               </div>
-               <h2 class="section-title">${t.incidentHeader}</h2>
-               <p style="margin:0 0 6px;color:var(--fg-primary)" data-testid="incident-summary">
-                 ${pickText(sim.incidentSummary, this.locale)}
-               </p>
-               <p style="margin:0;font-size:12px;color:var(--fg-soft)">${t.noDiagnosisNotice}</p>
+        this.activeMomentId === 'night'
+          ? `<div style="font-size:12px;color:var(--muted-foreground);">${t.noDiagnosisNotice}</div>`
+          : ''
+      }
+      <div class="panel-section">
+        <h2 class="section-title">${t.happeningNowHeader}</h2>
+        <div class="step-list" data-testid="lived-steps-list">
+          ${visibleSteps.map((s) => this.renderStepCard(s, false, true)).join('')}
+        </div>
+      </div>
 
+      ${
+        finished
+          ? `<div class="panel-section" data-testid="moment-complete-card">
+               <h2 class="section-title">${t.momentFinishedHeader}</h2>
                <div class="summary-metrics">
                  <div class="metric-box">
                    <div class="metric-box__label">${t.totalElapsedLabel}</div>
@@ -545,103 +469,477 @@ export class AppView {
                      data-raw-krw="${sim.totalCostKrw}"
                    >${formatKrw(sim.totalCostKrw, this.locale)}</div>
                  </div>
+                 <div class="metric-box">
+                   <div class="metric-box__label">${t.cumulativeElapsedLabel}</div>
+                   <div
+                     class="metric-box__value"
+                     data-testid="cumulative-elapsed-seconds"
+                     data-raw-seconds="${sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds}"
+                   >${formatSeconds(sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds, this.locale)}</div>
+                 </div>
+                 <div class="metric-box">
+                   <div class="metric-box__label">${t.cumulativeCostLabel}</div>
+                   <div
+                     class="metric-box__value"
+                     data-testid="cumulative-cost-krw"
+                     data-raw-krw="${sim.cumulativeCostKrw ?? sim.totalCostKrw}"
+                   >${formatKrw(sim.cumulativeCostKrw ?? sim.totalCostKrw, this.locale)}</div>
+                 </div>
                </div>
-
-               ${
-                 sim.tokenUsage && sim.tokenUsage.totalTokens > 0
-                   ? `<div style="margin-top:8px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-md);font-size:11px;color:var(--fg-muted);display:flex;justify-content:space-between;">
-                        <span>${t.tokensUsedLabel} (${sim.tokenUsage.turnCount} turns)</span>
-                        <span style="font-family:var(--font-mono);color:var(--fg-primary);" data-testid="token-usage-readout">
-                          ${sim.tokenUsage.totalTokens.toLocaleString()} tok (in ${sim.tokenUsage.inputTokens.toLocaleString()} · out ${sim.tokenUsage.outputTokens.toLocaleString()})
-                        </span>
-                      </div>`
-                   : ''
-               }
-
-               ${
-                 monthlyLiving
-                   ? `<div style="margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-md);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                        <span style="color:var(--fg-muted)">${t.monthlyLivingLabel}</span>
-                        <span style="font-family:var(--font-mono);font-weight:600;">
-                          ${formatKrw(monthlyLiving.amountKrw, this.locale)}
-                          <span class="badge badge--${monthlyLiving.basis}">${basisLabel(monthlyLiving.basis, this.locale)}</span>
-                        </span>
-                      </div>`
-                   : ''
-               }
-
-               <p style="margin:8px 0 0;font-size:12px;color:var(--accent-mint)" data-testid="closing-message">
+               <p style="margin:4px 0 0;font-size:13px;color:var(--accent-strong);font-weight:500;" data-testid="closing-message">
                  ${pickText(sim.closingMessage, this.locale)}
                </p>
-             </section>
-
-             <section class="section-block">
-               <h2 class="section-title">${t.stepsHeader}</h2>
-               <div class="step-list" id="step-list-slot" data-testid="chronological-log">
-                 ${this.renderChronologicalTimeline(sim)}
-               </div>
-             </section>`
-          : `<section class="section-block" data-testid="no-saved-replay-banner">
-               <h2 class="section-title">${t.noSavedResultTitle}</h2>
-               <p style="margin:0;color:var(--fg-muted);font-size:13px;">${t.noSavedResultHint}</p>
-             </section>`
+               ${
+                 nextMomentId
+                   ? `<button
+                        type="button"
+                        class="btn btn--primary"
+                        style="width:100%;margin-top:6px;"
+                        data-next-moment="${nextMomentId}"
+                        data-testid="next-moment-btn"
+                        ${this.isBusy ? 'disabled' : ''}
+                      >${t.nextMomentBtn[this.activeMomentId as 'morning' | 'afternoon' | 'evening']}</button>`
+                   : `<div class="day-complete-box" data-testid="day-complete-card">
+                        <h3 style="margin:0;font-size:13.5px;font-weight:600;color:var(--foreground);">
+                          ${t.dayCompleteHeader}
+                        </h3>
+                        <div class="summary-metrics">
+                          <div class="metric-box">
+                            <div class="metric-box__label">${t.fullDayTimeLabel}</div>
+                            <div
+                              class="metric-box__value"
+                              data-testid="full-day-total-seconds"
+                              data-raw-seconds="${sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds}"
+                            >${formatSeconds(sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds, this.locale)}</div>
+                          </div>
+                          <div class="metric-box">
+                            <div class="metric-box__label">${t.fullDayCostLabel}</div>
+                            <div
+                              class="metric-box__value"
+                              data-testid="full-day-total-cost-krw"
+                              data-raw-krw="${sim.cumulativeCostKrw ?? sim.totalCostKrw}"
+                            >${formatKrw(sim.cumulativeCostKrw ?? sim.totalCostKrw, this.locale)}</div>
+                          </div>
+                        </div>
+                        <div class="metric-box">
+                          <div class="metric-box__label">${t.monthlyLivingLabel}</div>
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;">
+                            <span
+                              class="metric-box__value"
+                              style="margin:0;"
+                              data-testid="full-day-monthly-living-krw"
+                              data-raw-krw="${world.monthlyLivingCost.amountKrw}"
+                            >${formatKrw(world.monthlyLivingCost.amountKrw, this.locale)}</span>
+                            <span class="badge badge--${world.monthlyLivingCost.basis}">
+                              ${basisLabel(world.monthlyLivingCost.basis, this.locale)}
+                            </span>
+                          </div>
+                          <p style="margin:4px 0 0;font-size:11.5px;color:var(--muted-foreground);">
+                            ${pickText(world.monthlyLivingCost.note, this.locale)}
+                          </p>
+                        </div>
+                      </div>`
+               }
+             </div>`
+          : `<div class="step-item" style="font-size:12.5px;color:var(--muted-foreground);" data-testid="moment-unfolding-note">
+               ${t.unfoldingByMoment[this.activeMomentId]}
+             </div>`
       }
+    `;
+  }
 
-      <section class="section-block">
-        <h2 class="section-title">${t.productsHeader}</h2>
-        <div class="product-list">
-          ${products
-            .map((p) => {
-              const costSpec = p.costPolicy[scenario.versionMode] || p.costPolicy['ideal'];
-              const canDoStr = p.canDo.map((c) => pickText(c.label, this.locale)).join(', ');
-              const cannotDoStr = p.cannotDo.map((c) => pickText(c.label, this.locale)).join(', ');
-              const srcLinks =
-                p.availability.sources.length > 0
-                  ? p.availability.sources
-                      .map(
-                        (src) =>
-                          `<a href="${src.url}" target="_blank" rel="noopener noreferrer">${pickText(src.title, this.locale)}</a>`,
-                      )
-                      .join(' · ')
-                  : `<span>${t.noSourceAssumption}</span>`;
+  private bindLivedProgressActions(): void {
+    const slot = this.root.querySelector<HTMLElement>('#lived-progress-slot');
+    if (!slot) return;
+    slot.querySelector<HTMLButtonElement>('[data-next-moment]')?.addEventListener('click', (e) => {
+      const target = (e.currentTarget as HTMLButtonElement).dataset.nextMoment as MomentId;
+      if (target) void this.callbacks.onSelectMoment(target);
+    });
+  }
 
-              return `
-                <div class="product-row" data-testid="product-card-${p.id}">
-                  <div class="product-row__head">
-                    <span>${pickText(p.name, this.locale)}</span>
-                    <span class="badge badge--${p.availability.yearBasis}">
-                      ${p.availability.availableFromYear} · ${basisLabel(p.availability.yearBasis, this.locale)}
-                    </span>
-                  </div>
-                  <div class="product-row__meta">
-                    <div><strong>${t.canDoLabel}:</strong> ${canDoStr}</div>
-                    <div><strong>${t.cannotDoLabel}:</strong> ${cannotDoStr}</div>
-                    <div>
-                      <strong>${t.speedLabel}:</strong> ${p.speedKmh.value} km/h
-                      <span class="badge badge--${p.speedKmh.basis}">${basisLabel(p.speedKmh.basis, this.locale)}</span>
-                    </div>
-                    <div>
-                      <strong>${t.costLabel}:</strong> ${pickText(costSpec.monthlyReferenceNote, this.locale)}
-                      <span class="badge badge--${costSpec.basis}">${basisLabel(costSpec.basis, this.locale)}</span>
-                    </div>
-                    <div>
-                      <strong>${t.yearAvailLabel}:</strong> ${pickText(p.availability.yearNote, this.locale)}
-                      <span class="badge badge--${p.availability.yearBasis}">${basisLabel(p.availability.yearBasis, this.locale)}</span>
-                    </div>
-                    <div>
-                      <strong>${t.regionalAvailLabel}:</strong> ${pickText(p.availability.regionalNote, this.locale)}
-                      <span class="badge badge--${p.availability.regionalBasis}">${basisLabel(p.availability.regionalBasis, this.locale)}</span>
-                    </div>
-                    <div><strong>${t.sourcesLabel}:</strong> ${srcLinks}</div>
+  private renderChronologicalAiLog(sim: SimulationResponse): string {
+    const t = UI_STRINGS[this.locale];
+    const stepByIdx = new Map<number, SimulationStep>(sim.steps.map((s) => [s.stepIndex, s]));
+    const renderedStepIndices = new Set<number>();
+    const cards: string[] = [];
+
+    for (const entry of sim.decisionLog) {
+      if (entry.entryType === 'rejected') {
+        cards.push(`
+          <article class="step-item step-item--rejected" data-testid="decision-rejected-${entry.seq}">
+            <div class="step-item__head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge badge--rejected">${t.badgeRejected}</span>
+                <span class="step-item__actor">${pickText(entry.summary, this.locale)}</span>
+              </div>
+              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
+            </div>
+            <p class="step-item__reason">${entry.detail}</p>
+          </article>
+        `);
+      } else if (entry.entryType === 'estimate') {
+        cards.push(`
+          <article class="step-item" data-testid="decision-estimate-${entry.seq}">
+            <div class="step-item__head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge badge--plan">${t.badgeEstimate}</span>
+                <span>${pickText(entry.summary, this.locale)}</span>
+              </div>
+              <span class="step-item__window">Turn ${entry.turn}</span>
+            </div>
+            ${entry.detail ? `<p class="step-item__reason">${entry.detail}</p>` : ''}
+          </article>
+        `);
+      } else if (entry.entryType === 'accepted') {
+        if (entry.linkedStepIndex !== null && entry.linkedStepIndex !== undefined) {
+          const linked = stepByIdx.get(entry.linkedStepIndex);
+          if (linked && !renderedStepIndices.has(linked.stepIndex)) {
+            renderedStepIndices.add(linked.stepIndex);
+            cards.push(this.renderStepCard(linked, entry.isRedecisionAfterRejection, false));
+            continue;
+          }
+        }
+        cards.push(`
+          <article class="step-item" data-testid="decision-accepted-meta-${entry.seq}">
+            <div class="step-item__head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${entry.isRedecisionAfterRejection ? `<span class="badge badge--fact" data-testid="redecision-badge">${t.badgeRedecided}</span>` : ''}
+                <span class="step-item__actor">${pickText(entry.summary, this.locale)}</span>
+              </div>
+              <span class="step-item__window">Turn ${entry.turn}</span>
+            </div>
+          </article>
+        `);
+      }
+    }
+
+    for (const s of sim.steps) {
+      if (!renderedStepIndices.has(s.stepIndex)) {
+        renderedStepIndices.add(s.stepIndex);
+        cards.push(this.renderStepCard(s, false, false));
+      }
+    }
+    return cards.join('');
+  }
+
+  private renderChoicesMarkup(moment: DayMomentConfig, activeChoiceId: string | undefined): string {
+    const t = UI_STRINGS[this.locale];
+    const sim = this.simulation;
+
+    if (moment.momentId === 'night') {
+      const defaultChoice = moment.choices.find((c) => c.isDefault) || moment.choices[0];
+      const otherChoices = moment.choices.filter((c) => c.choiceId !== defaultChoice.choiceId);
+      return `
+        <div class="choice-list">
+          <button
+            type="button"
+            class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === defaultChoice.choiceId ? 'btn--active' : ''}"
+            data-choice-id="${defaultChoice.choiceId}"
+            data-testid="choice-btn-${defaultChoice.choiceId}"
+            ${this.isBusy ? 'disabled' : ''}
+          >
+            ${pickText(defaultChoice.label, this.locale)}
+          </button>
+
+          <button
+            type="button"
+            class="btn"
+            style="align-self:flex-start;"
+            id="btn-toggle-other-conditions"
+            data-testid="toggle-other-conditions-btn"
+            ${this.isBusy ? 'disabled' : ''}
+          >
+            ${this.showOtherNightConditions ? t.otherConditionsToggleHide : t.otherConditionsToggleShow}
+          </button>
+
+          ${
+            this.showOtherNightConditions
+              ? otherChoices
+                  .map(
+                    (ch) => `
+                    <button
+                      type="button"
+                      class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === ch.choiceId ? 'btn--active' : ''}"
+                      data-choice-id="${ch.choiceId}"
+                      data-testid="choice-btn-${ch.choiceId}"
+                      ${this.isBusy ? 'disabled' : ''}
+                    >
+                      ${pickText(ch.label, this.locale)}
+                    </button>
+                  `,
+                  )
+                  .join('')
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    return `
+      <div class="choice-list">
+        ${moment.choices
+          .map(
+            (ch) => `
+            <button
+              type="button"
+              class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === ch.choiceId ? 'btn--active' : ''}"
+              data-choice-id="${ch.choiceId}"
+              data-testid="choice-btn-${ch.choiceId}"
+              ${this.isBusy ? 'disabled' : ''}
+            >
+              ${pickText(ch.label, this.locale)}
+            </button>
+          `,
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
+  private renderTabBody(): void {
+    const t = UI_STRINGS[this.locale];
+    const { world, region } = this.bootstrap;
+    const sim = this.simulation;
+    const moment = this.getCurrentMomentConfig();
+    const body = this.root.querySelector<HTMLElement>('#tab-body-slot');
+    if (!body) return;
+
+    if (this.activeTab === 'my-day') {
+      const activeChoiceId =
+        sim?.choiceId ||
+        (moment.momentId === 'night' ? sim?.scenarioId : undefined) ||
+        moment.choices.find((c) => c.isDefault)?.choiceId;
+
+      body.innerHTML = `
+        <section class="panel-section">
+          <h2 class="section-title">${t.chooseActionByMoment[moment.momentId]}</h2>
+          <p style="margin:0;font-size:13px;color:var(--muted-foreground);">${pickText(moment.prompt, this.locale)}</p>
+          ${this.renderChoicesMarkup(moment, activeChoiceId)}
+
+          <label class="section-title" for="question-input-el" style="margin-top:6px;">${t.askQuestionLabel}</label>
+          <form class="question-form" id="question-form-el">
+            <input
+              id="question-input-el"
+              type="text"
+              class="question-input"
+              data-testid="question-input"
+              placeholder="${pickText(moment.questionPlaceholder, this.locale)}"
+              value="${this.questionDraft.replace(/"/g, '&quot;')}"
+              ${this.isBusy ? 'disabled' : ''}
+            />
+            <button type="submit" class="btn btn--primary" data-testid="question-submit-btn" ${this.isBusy ? 'disabled' : ''}>
+              ${this.isBusy ? t.runningStatus : t.askSubmitBtn}
+            </button>
+          </form>
+
+          <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:2px;">
+            <button type="button" class="btn" id="btn-run-live-gemini" data-testid="run-gemini-btn" ${this.isBusy ? 'disabled' : ''}>
+              ${this.isBusy ? t.runningStatus : t.rerunGeminiBtn}
+            </button>
+          </div>
+        </section>
+
+        <div id="lived-progress-slot">${this.renderLivedProgressSlot()}</div>
+      `;
+
+      body.querySelector('#btn-toggle-other-conditions')?.addEventListener('click', () => {
+        this.showOtherNightConditions = !this.showOtherNightConditions;
+        this.renderTabBody();
+      });
+
+      body.querySelectorAll<HTMLButtonElement>('[data-choice-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const cid = btn.dataset.choiceId;
+          if (cid) void this.callbacks.onSelectChoice(this.activeMomentId, cid);
+        });
+      });
+
+      const qInput = body.querySelector<HTMLInputElement>('#question-input-el');
+      qInput?.addEventListener('input', () => {
+        this.questionDraft = qInput.value;
+      });
+      body.querySelector('#question-form-el')?.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const q = (qInput?.value || '').trim();
+        if (!q) return;
+        this.questionDraft = '';
+        void this.callbacks.onAskQuestion(this.activeMomentId, q);
+      });
+      body.querySelector('#btn-run-live-gemini')?.addEventListener('click', () => {
+        void this.callbacks.onRunLiveGemini(this.activeMomentId);
+      });
+      this.bindLivedProgressActions();
+      return;
+    }
+
+    if (this.activeTab === 'tech-cost') {
+      body.innerHTML = `
+        <section class="panel-section">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span class="badge badge--assumption" data-testid="world-temp-badge">
+              ${pickText(world.worldDataBadge, this.locale)}
+            </span>
+          </div>
+          <p style="margin:0;font-size:12px;color:var(--muted-foreground);">${pickText(world.worldDataNote, this.locale)}</p>
+
+          <div class="metric-box">
+            <div class="metric-box__label">${t.monthlyLivingLabel}</div>
+            <div class="metric-box__value" style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <span>${formatKrw(world.monthlyLivingCost.amountKrw, this.locale)}</span>
+              <span class="badge badge--${world.monthlyLivingCost.basis}">${basisLabel(world.monthlyLivingCost.basis, this.locale)}</span>
+            </div>
+            <p style="margin:4px 0 0;font-size:11.5px;color:var(--muted-foreground);">${pickText(world.monthlyLivingCost.note, this.locale)}</p>
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h2 class="section-title">${t.alreadyStartedHeader}</h2>
+          <div class="product-list">
+            ${region.alreadyStarted
+              .map(
+                (item) => `
+                <div class="product-row">
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                    <a href="${item.url}" target="_blank" rel="noopener noreferrer">${pickText(item.label, this.locale)}</a>
+                    <span class="badge badge--${item.basis}">${basisLabel(item.basis, this.locale)}</span>
                   </div>
                 </div>
-              `;
-            })
-            .join('')}
-        </div>
-      </section>
+              `,
+              )
+              .join('')}
+          </div>
+        </section>
 
-      <section class="section-block">
+        <section class="panel-section">
+          <h2 class="section-title">${t.worldFacilitiesHeader}</h2>
+          <div class="product-list">
+            ${world.facilities
+              .map(
+                (fac) => `
+                <div class="product-row" data-testid="facility-card-${fac.id}">
+                  <div class="product-row__head">
+                    <span>${pickText(fac.name, this.locale)}</span>
+                    <span class="badge badge--${fac.basis}">${basisLabel(fac.basis, this.locale)}</span>
+                  </div>
+                  <div class="product-row__meta">
+                    <div>${pickText(fac.note, this.locale)}</div>
+                  </div>
+                </div>
+              `,
+              )
+              .join('')}
+          </div>
+        </section>
+
+        <section class="panel-section">
+          <h2 class="section-title">${t.productsHeader}</h2>
+          <div class="product-list">
+            ${world.products
+              .map((p) => {
+                const costSpec = p.costPolicy[world.versionMode] || p.costPolicy['ideal'];
+                const canDoStr = p.canDo.map((c) => pickText(c.label, this.locale)).join(', ');
+                const cannotDoStr = p.cannotDo.map((c) => pickText(c.label, this.locale)).join(', ');
+                const srcLinks =
+                  p.availability.sources.length > 0
+                    ? p.availability.sources
+                        .map(
+                          (src) =>
+                            `<a href="${src.url}" target="_blank" rel="noopener noreferrer">${pickText(src.title, this.locale)}</a>`,
+                        )
+                        .join(' · ')
+                    : `<span>${t.noSourceAssumption}</span>`;
+
+                return `
+                  <div class="product-row" data-testid="product-card-${p.id}">
+                    <div class="product-row__head">
+                      <span>${pickText(p.name, this.locale)}</span>
+                      <span class="badge badge--${p.availability.yearBasis}">
+                        ${p.availability.availableFromYear} · ${basisLabel(p.availability.yearBasis, this.locale)}
+                      </span>
+                    </div>
+                    <div class="product-row__meta">
+                      <div><strong>${t.canDoLabel}:</strong> ${canDoStr}</div>
+                      <div><strong>${t.cannotDoLabel}:</strong> ${cannotDoStr}</div>
+                      <div>
+                        <strong>${t.speedLabel}:</strong> ${p.speedKmh.value} km/h
+                        <span class="badge badge--${p.speedKmh.basis}">${basisLabel(p.speedKmh.basis, this.locale)}</span>
+                      </div>
+                      <div>
+                        <strong>${t.costLabel}:</strong> ${pickText(costSpec.monthlyReferenceNote, this.locale)}
+                        <span class="badge badge--${costSpec.basis}">${basisLabel(costSpec.basis, this.locale)}</span>
+                      </div>
+                      <div>
+                        <strong>${t.regionalAvailLabel}:</strong> ${pickText(p.availability.regionalNote, this.locale)}
+                        <span class="badge badge--${p.availability.regionalBasis}">${basisLabel(p.availability.regionalBasis, this.locale)}</span>
+                      </div>
+                      <div><strong>${t.sourcesLabel}:</strong> ${srcLinks}</div>
+                    </div>
+                  </div>
+                `;
+              })
+              .join('')}
+          </div>
+        </section>
+      `;
+      return;
+    }
+
+    // Tab 3 ONLY: AI Judgment Log, Common-Clock Gantt Schedule, Tokens, and OSM Verification Table!
+    const totalSec = Math.max(1, sim?.totalElapsedSeconds ?? 1);
+    body.innerHTML = `
+      ${
+        sim
+          ? `<section class="panel-section">
+               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                 <span class="badge ${sim.qaSummary.allPassed ? 'badge--fact' : 'badge--rejected'}" data-testid="qa-status-badge">
+                   ${sim.qaSummary.allPassed ? t.qaBadgePassed : t.qaBadgeFailed}
+                 </span>
+                 <span class="badge badge--plan" data-testid="execution-source-badge">
+                   ${this.renderExecutionSourceBadge(sim)}
+                 </span>
+               </div>
+               ${
+                 sim.tokenUsage && sim.tokenUsage.totalTokens > 0
+                   ? `<div style="padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-md);font-size:11.5px;color:var(--muted-foreground);display:flex;justify-content:space-between;">
+                        <span>${t.tokensUsedLabel} (${sim.tokenUsage.turnCount} turns)</span>
+                        <span style="font-family:var(--font-mono);color:var(--foreground);" data-testid="token-usage-readout">
+                          ${sim.tokenUsage.totalTokens.toLocaleString()} tok
+                        </span>
+                      </div>`
+                   : ''
+               }
+             </section>
+
+             <section class="panel-section">
+               <h2 class="section-title">${t.scheduleHeader}</h2>
+               <div class="gantt-tracks" data-testid="gantt-schedule">
+                 ${sim.steps
+                   .map((s) => {
+                     const leftPct = ((s.startSec / totalSec) * 100).toFixed(2);
+                     const widthPct = Math.max(2, ((s.endSec - s.startSec) / totalSec) * 100).toFixed(2);
+                     return `
+                       <div class="gantt-row">
+                         <span class="gantt-row__label">${s.stepIndex}. ${pickText(s.actorLabel, this.locale)}</span>
+                         <div class="gantt-row__lane">
+                           <div class="gantt-bar" style="left:${leftPct}%;width:${widthPct}%"></div>
+                         </div>
+                       </div>
+                     `;
+                   })
+                   .join('')}
+               </div>
+             </section>
+
+             <section class="panel-section">
+               <h2 class="section-title">${t.aiLogHeader}</h2>
+               <div class="step-list" data-testid="chronological-log">
+                 ${this.renderChronologicalAiLog(sim)}
+               </div>
+             </section>`
+          : ''
+      }
+
+      <section class="panel-section">
         <h2 class="section-title">${t.osmVerifyHeader}</h2>
         <table class="osm-table" data-testid="osm-verification-table">
           <thead>
@@ -665,8 +963,146 @@ export class AppView {
         </table>
       </section>
     `;
+  }
 
-    // 6. Attribution Footer
+  private renderMomentStepper(): void {
+    const stepper = this.root.querySelector<HTMLElement>('#moment-stepper-slot');
+    if (!stepper) return;
+    const { world } = this.bootstrap;
+    const sim = this.simulation;
+
+    const carrySec = sim?.carryOverElapsedSeconds ?? 0;
+    const carryCost = sim?.carryOverCostKrw ?? 0;
+    const showCarry = carrySec > 0 || carryCost > 0;
+
+    stepper.innerHTML = `
+      <div class="moment-stepper__pills" role="navigation" aria-label="Moments of the day">
+        ${world.moments
+          .map((m) => {
+            const active = m.momentId === this.activeMomentId;
+            return `
+              <button
+                type="button"
+                class="btn moment-step-btn ${active ? 'btn--active' : ''}"
+                data-moment-btn="${m.momentId}"
+                data-testid="moment-step-${m.momentId}"
+                ${this.isBusy ? 'disabled' : ''}
+              >
+                ${MOMENT_SHORT_LABELS[m.momentId][this.locale]} · ${m.localClockLabel}
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+      ${
+        showCarry
+          ? `<div class="moment-stepper__cumulative" data-testid="carry-over-readout">
+               ${
+                 this.locale === 'ko'
+                   ? `이전 순간까지 누적: ${formatSeconds(carrySec, 'ko')} · ${formatKrw(carryCost, 'ko')}`
+                   : `Carried over today: ${formatSeconds(carrySec, 'en')} · ${formatKrw(carryCost, 'en')}`
+               }
+             </div>`
+          : ''
+      }
+    `;
+
+    stepper.querySelectorAll<HTMLButtonElement>('[data-moment-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mid = btn.dataset.momentBtn as MomentId;
+        if (mid && mid !== this.activeMomentId) {
+          void this.callbacks.onSelectMoment(mid);
+        }
+      });
+    });
+  }
+
+  private updateDynamicContent(): void {
+    const t = UI_STRINGS[this.locale];
+    const { world, map } = this.bootstrap;
+    const moment = this.getCurrentMomentConfig();
+
+    // Toggle nocturnal UI theme ONLY at Night ("어두운 화면은 밤에만 나온다")
+    if (this.shellEl) {
+      this.shellEl.classList.toggle('day-shell--night', this.activeMomentId === 'night');
+    }
+
+    const headerHeadline =
+      moment.momentId === 'morning'
+        ? pickText(world.arrivalIntro.headline, this.locale)
+        : t.arrivalHeadlineByMoment[moment.momentId];
+    const headerBody =
+      moment.momentId === 'morning'
+        ? pickText(world.arrivalIntro.body, this.locale)
+        : t.arrivalBodyByMoment[moment.momentId];
+
+    const header = this.root.querySelector<HTMLElement>('#header-slot')!;
+    header.innerHTML = `
+      <div class="arrival-header__intro">
+        <span class="eyebrow">${t.eyebrow}</span>
+        <div class="arrival-title-row">
+          <h1 class="arrival-title" data-testid="arrival-headline">${headerHeadline}</h1>
+        </div>
+        <p class="arrival-subtitle" data-testid="arrival-body">${headerBody}</p>
+      </div>
+      <div class="arrival-header__actions">
+        ${
+          world.isPost2027Prediction
+            ? `<button type="button" class="btn btn--warm-pill" id="btn-prediction-why" data-testid="prediction-banner-btn">
+                 <span>${pickText(world.predictionBanner, this.locale)}</span>
+                 <span>· ${t.whyPredictionBtn}</span>
+               </button>`
+            : ''
+        }
+        <button type="button" class="btn" id="btn-lang-toggle" data-testid="lang-toggle">
+          ${t.langToggleLabel}
+        </button>
+      </div>
+    `;
+    header.querySelector('#btn-prediction-why')?.addEventListener('click', this.openPredictionDialog);
+    header.querySelector('#btn-lang-toggle')?.addEventListener('click', () => {
+      this.setLocale(this.locale === 'en' ? 'ko' : 'en');
+    });
+
+    this.renderMomentStepper();
+    this.renderCameraBar();
+
+    const momentPill = this.root.querySelector<HTMLElement>('#moment-pill-slot')!;
+    momentPill.textContent = `${moment.localClockLabel} · ${pickText(moment.title, this.locale)}`;
+
+    const legendSlot = this.root.querySelector<HTMLElement>('#map-legend-slot')!;
+    legendSlot.innerHTML = `<span data-testid="house-model-legend">${t.houseLegendBadge}</span>`;
+
+    this.renderSubtitleDeck();
+
+    const tabStrip = this.root.querySelector<HTMLElement>('#tab-strip-slot')!;
+    const tabs: { id: InspectorTab; label: string }[] = [
+      { id: 'my-day', label: t.tabMyDay },
+      { id: 'tech-cost', label: t.tabTechCost },
+      { id: 'ai-sources', label: t.tabAiSources },
+    ];
+    tabStrip.innerHTML = tabs
+      .map(
+        (tb) => `
+        <button
+          type="button"
+          role="tab"
+          aria-selected="${this.activeTab === tb.id}"
+          class="tab-btn ${this.activeTab === tb.id ? 'tab-btn--active' : ''}"
+          data-tab="${tb.id}"
+          data-testid="tab-${tb.id}"
+        >${tb.label}</button>
+      `,
+      )
+      .join('');
+    tabStrip.querySelectorAll<HTMLButtonElement>('[data-tab]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        this.setActiveTab(btn.dataset.tab as InspectorTab);
+      });
+    });
+
+    this.renderTabBody();
+
     const footer = this.root.querySelector<HTMLElement>('#footer-slot')!;
     footer.innerHTML = `
       <div data-testid="map-attributions">
@@ -679,12 +1115,11 @@ export class AppView {
       <div>${t.securityClearedNote}</div>
     `;
 
-    // 7. Prediction Rationale Dialog
     const dlgBody = this.root.querySelector<HTMLElement>('#prediction-dialog-body')!;
     dlgBody.innerHTML = `
-      <h1 id="prediction-dialog-title">${pickText(scenario.predictionReasons.headline, this.locale)}</h1>
+      <h1 id="prediction-dialog-title">${pickText(world.predictionReasons.headline, this.locale)}</h1>
       <ul>
-        ${scenario.predictionReasons.points.map((pt) => `<li>${pickText(pt, this.locale)}</li>`).join('')}
+        ${world.predictionReasons.points.map((pt) => `<li>${pickText(pt, this.locale)}</li>`).join('')}
       </ul>
       <form method="dialog" style="display:flex;justify-content:flex-end;">
         <button type="submit" class="btn btn--primary" autofocus>${t.closeDialogBtn}</button>
@@ -697,12 +1132,16 @@ export class AppView {
   private updateClockDependentDom(): void {
     const sim = this.simulation;
     if (!sim) return;
-    const total = Math.max(1, sim.totalElapsedSeconds);
-    const pct = Math.min(100, (this.currentClockSec / total) * 100);
+
+    const subEl = this.root.querySelector<HTMLElement>('#live-subtitle-el');
+    if (subEl) {
+      const sub = this.computeCurrentSubtitle();
+      subEl.innerHTML = `${sub.actorTag ? `<span class="subtitle-actor-tag">${sub.actorTag}</span>` : ''}${sub.text}`;
+    }
 
     const readout = this.root.querySelector<HTMLElement>('#clock-readout-text');
     if (readout) {
-      readout.textContent = `${formatClockMmSs(this.currentClockSec)} / ${formatClockMmSs(sim.totalElapsedSeconds)} (${this.currentClockSec.toFixed(1)}s)`;
+      readout.textContent = `${formatClockMmSs(this.currentClockSec)} / ${formatClockMmSs(sim.totalElapsedSeconds)}`;
     }
 
     const slider = this.root.querySelector<HTMLInputElement>('#clock-slider');
@@ -710,9 +1149,17 @@ export class AppView {
       slider.value = String(this.currentClockSec);
     }
 
-    this.root.querySelectorAll<HTMLElement>('[data-playhead]').forEach((ph) => {
-      ph.style.left = `${pct.toFixed(2)}%`;
-    });
+    if (this.activeTab === 'my-day') {
+      const revCount = this.revealedSteps().length;
+      const fin = this.isMomentFinished();
+      if (revCount !== this.lastRenderedStepCount || fin !== this.lastRenderedFinished) {
+        const slot = this.root.querySelector<HTMLElement>('#lived-progress-slot');
+        if (slot) {
+          slot.innerHTML = this.renderLivedProgressSlot();
+          this.bindLivedProgressActions();
+        }
+      }
+    }
 
     for (const step of sim.steps) {
       const card = this.root.querySelector<HTMLElement>(`[data-step-card="${step.stepIndex}"]`);
@@ -728,12 +1175,13 @@ export class AppView {
       this.playbackRaf = requestAnimationFrame(tick);
       const dtSec = Math.min(0.1, (now - this.lastTickMs) / 1000);
       this.lastTickMs = now;
-      if (!this.isPlaying || !this.simulation) return;
+      if (!this.isPlaying || !this.simulation || this.simulation.refusedUnrelatedQuestion) return;
 
       const next = this.currentClockSec + dtSec * this.speedMultiplier;
       if (next >= this.simulation.totalElapsedSeconds) {
         this.currentClockSec = this.simulation.totalElapsedSeconds;
         this.isPlaying = false;
+        this.renderSubtitleDeck();
       } else {
         this.currentClockSec = next;
       }

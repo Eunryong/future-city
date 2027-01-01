@@ -30,7 +30,7 @@ export interface paths {
         };
         /**
          * Get Bootstrap
-         * @description Load map, terrain, products, scenario list, and saved replay ONLY — NEVER calls Gemini.
+         * @description Load 2035 world data, map, terrain, and saved default replays ONLY — NEVER calls Gemini.
          */
         get: operations["get_bootstrap_api_bootstrap_get"];
         put?: never;
@@ -50,11 +50,31 @@ export interface paths {
         };
         /**
          * Get Saved Replay
-         * @description Return the saved verified Gemini run for a scenario without invoking Gemini.
+         * @description Return a saved verified Gemini replay with server-calculated cumulative continuity, without invoking Gemini.
          */
         get: operations["get_saved_replay_api_replay_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/simulate-moment": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Simulate Moment
+         * @description Invoked ONLY when the user explicitly asks a question, picks an unsaved option, or clicks re-run.
+         */
+        post: operations["post_simulate_moment_api_simulate_moment_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -72,7 +92,7 @@ export interface paths {
         put?: never;
         /**
          * Post Simulate
-         * @description Invoked ONLY when the user explicitly clicks 'Run Village AI'.
+         * @description Night emergency live simulation endpoint (invoked ONLY on explicit user click).
          */
         post: operations["post_simulate_api_simulate_post"];
         delete?: never;
@@ -111,8 +131,14 @@ export interface components {
             /** Costkrw */
             costKrw: number;
         };
+        /** ArrivalIntro */
+        ArrivalIntro: {
+            headline: components["schemas"]["LocalizedText"];
+            body: components["schemas"]["LocalizedText"];
+        };
         /** BootstrapResponse */
         BootstrapResponse: {
+            world: components["schemas"]["WorldData"];
             region: components["schemas"]["RegionMeta"];
             scenario: components["schemas"]["ScenarioConfig"];
             /** Availablescenarios */
@@ -121,7 +147,18 @@ export interface components {
             products: components["schemas"]["ProductSpec"][];
             map: components["schemas"]["RegionMapData"];
             terrain: components["schemas"]["TerrainData"];
+            /**
+             * Activemomentid
+             * @default morning
+             * @enum {string}
+             */
+            activeMomentId: "morning" | "afternoon" | "evening" | "night";
+            savedMorningReplay?: components["schemas"]["SimulationResponse"] | null;
             savedReplay?: components["schemas"]["SimulationResponse"] | null;
+            /** Savedmomentreplays */
+            savedMomentReplays?: {
+                [key: string]: components["schemas"]["SimulationResponse"];
+            };
         };
         /** BuildingBox */
         BuildingBox: {
@@ -136,6 +173,10 @@ export interface components {
             category: string;
             /** Ismodelhouse */
             isModelHouse: boolean;
+            /** Housevariant */
+            houseVariant?: number | null;
+            /** Yawrad */
+            yawRad?: number | null;
             name?: components["schemas"]["LocalizedText"] | null;
             /** Minx */
             minX: number;
@@ -172,6 +213,28 @@ export interface components {
             basis: "fact" | "plan" | "assumption";
             source?: components["schemas"]["SourceLink"] | null;
         };
+        /** DayMomentConfig */
+        DayMomentConfig: {
+            /**
+             * Momentid
+             * @enum {string}
+             */
+            momentId: "morning" | "afternoon" | "evening" | "night";
+            /** Order */
+            order: number;
+            /**
+             * Timeofday
+             * @enum {string}
+             */
+            timeOfDay: "morning" | "afternoon" | "evening" | "night";
+            /** Localclocklabel */
+            localClockLabel: string;
+            title: components["schemas"]["LocalizedText"];
+            prompt: components["schemas"]["LocalizedText"];
+            questionPlaceholder: components["schemas"]["LocalizedText"];
+            /** Choices */
+            choices: components["schemas"]["MomentChoiceItem"][];
+        };
         /** DecisionLogEntry */
         DecisionLogEntry: {
             /** Seq */
@@ -197,6 +260,35 @@ export interface components {
             isRedecisionAfterRejection: boolean;
             /** Linkedstepindex */
             linkedStepIndex?: number | null;
+        };
+        /** FarmlandPlot */
+        FarmlandPlot: {
+            /** Id */
+            id: string;
+            name: components["schemas"]["LocalizedText"];
+            /** Ismodel */
+            isModel: boolean;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "osm" | "model";
+            /** Crop */
+            crop: string;
+            /** Minx */
+            minX: number;
+            /** Maxx */
+            maxX: number;
+            /** Minz */
+            minZ: number;
+            /** Maxz */
+            maxZ: number;
+            /** Basey */
+            baseY: number;
+            /** Polygon */
+            polygon: number[][];
+            /** Inspectionpoint */
+            inspectionPoint: number[];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -237,6 +329,16 @@ export interface components {
             isModel: boolean;
             /** Isresidenthome */
             isResidentHome: boolean;
+            /**
+             * Housevariant
+             * @default 0
+             */
+            houseVariant: number;
+            /**
+             * Yawrad
+             * @default 0
+             */
+            yawRad: number;
             modelBadge: components["schemas"]["LocalizedText"];
             name: components["schemas"]["LocalizedText"];
             /** Roadnodeid */
@@ -305,6 +407,16 @@ export interface components {
             durationSeconds: number;
             /** Costkrw */
             costKrw: number;
+        };
+        /** MomentChoiceItem */
+        MomentChoiceItem: {
+            /** Choiceid */
+            choiceId: string;
+            /** Isdefault */
+            isDefault: boolean;
+            label: components["schemas"]["LocalizedText"];
+            /** Intentsummary */
+            intentSummary: string;
         };
         /** MonthlyLivingCostItem */
         MonthlyLivingCostItem: {
@@ -426,7 +538,9 @@ export interface components {
              * Modelshape
              * @enum {string}
              */
-            modelShape: "wrist_ring" | "biped_capsule" | "quad_rotor" | "rounded_pod";
+            modelShape: "wrist_ring" | "biped_capsule" | "quad_rotor" | "rounded_pod" | "farm_tractor";
+            /** Glbasset */
+            glbAsset?: string | null;
             /** Cando */
             canDo: components["schemas"]["ProductCapability"][];
             /** Cannotdo */
@@ -435,7 +549,7 @@ export interface components {
              * Movementdomain
              * @enum {string}
              */
-            movementDomain: "stationary_wearable" | "resident_home_and_driveway_only" | "airspace_avoiding_buildings" | "road_network_only";
+            movementDomain: "stationary_wearable" | "resident_home_and_driveway_only" | "airspace_avoiding_buildings" | "road_network_only" | "farmland_only";
             speedKmh: components["schemas"]["SpeedSpec"];
             /** Costpolicy */
             costPolicy: {
@@ -457,16 +571,41 @@ export interface components {
             commonClockValid: boolean;
             /** Nomedicaldiagnosisvalid */
             noMedicalDiagnosisValid: boolean;
-            /** Nonessentialnodelayvalid */
+            /**
+             * Nonessentialnodelayvalid
+             * @default true
+             */
             nonEssentialNoDelayValid: boolean;
-            /** Connected119Beforemovevalid */
+            /**
+             * Connected119Beforemovevalid
+             * @default true
+             */
             connected119BeforeMoveValid: boolean;
-            /** Conditionrulesvalid */
+            /**
+             * Conditionrulesvalid
+             * @default true
+             */
             conditionRulesValid: boolean;
-            /** Handoverspeedupvalid */
+            /**
+             * Handoverspeedupvalid
+             * @default true
+             */
             handoverSpeedupValid: boolean;
-            /** Residentnooutdoorwaitvalid */
+            /**
+             * Residentnooutdoorwaitvalid
+             * @default true
+             */
             residentNoOutdoorWaitValid: boolean;
+            /**
+             * Worldproductsvalid
+             * @default true
+             */
+            worldProductsValid: boolean;
+            /**
+             * Farmlandboundsvalid
+             * @default true
+             */
+            farmlandBoundsValid: boolean;
             /** Violations */
             violations: string[];
         };
@@ -484,6 +623,14 @@ export interface components {
             roadEdges: components["schemas"]["RoadEdge"][];
             /** Waterways */
             waterways: components["schemas"]["Waterway"][];
+            /** Farmlands */
+            farmlands?: components["schemas"]["FarmlandPlot"][];
+            /** Stops */
+            stops?: components["schemas"]["VillageStopItem"][];
+            /** Streetlights */
+            streetlights?: components["schemas"]["StreetlightItem"][];
+            /** Trees */
+            trees?: components["schemas"]["TreePlacementItem"][];
             /** Pois */
             pois: components["schemas"]["PoiItem"][];
             /** Houses */
@@ -591,7 +738,7 @@ export interface components {
              * Timeofday
              * @enum {string}
              */
-            timeOfDay: "night" | "day";
+            timeOfDay: "morning" | "afternoon" | "evening" | "night" | "day";
             /** Localclocklabel */
             localClockLabel: string;
             title: components["schemas"]["LocalizedText"];
@@ -637,6 +784,48 @@ export interface components {
             /** Hassavedreplay */
             hasSavedReplay: boolean;
         };
+        /** SimulateMomentRequest */
+        SimulateMomentRequest: {
+            /**
+             * Regionid
+             * @default goheung
+             */
+            regionId: string;
+            /**
+             * Year
+             * @default 2035
+             */
+            year: number;
+            /**
+             * Versionmode
+             * @default ideal
+             * @enum {string}
+             */
+            versionMode: "ideal" | "reality";
+            /**
+             * Momentid
+             * @default morning
+             * @enum {string}
+             */
+            momentId: "morning" | "afternoon" | "evening" | "night";
+            /**
+             * Choiceid
+             * @default morning_till_and_inspect
+             */
+            choiceId: string | null;
+            /** Userquestion */
+            userQuestion?: string | null;
+            /**
+             * Carryoverelapsedseconds
+             * @default 0
+             */
+            carryOverElapsedSeconds: number;
+            /**
+             * Carryovercostkrw
+             * @default 0
+             */
+            carryOverCostKrw: number;
+        };
         /** SimulateRequest */
         SimulateRequest: {
             /**
@@ -660,16 +849,47 @@ export interface components {
              * @default goheung_2035_ideal_night_a
              */
             scenarioId: string;
+            /** Userquestion */
+            userQuestion?: string | null;
+            /**
+             * Carryoverelapsedseconds
+             * @default 0
+             */
+            carryOverElapsedSeconds: number;
+            /**
+             * Carryovercostkrw
+             * @default 0
+             */
+            carryOverCostKrw: number;
         };
         /** SimulationResponse */
         SimulationResponse: {
             /** Scenarioid */
             scenarioId: string;
             /**
-             * Conditioncode
+             * Momentid
+             * @default night
              * @enum {string}
              */
-            conditionCode: "A" | "B" | "C";
+            momentId: "morning" | "afternoon" | "evening" | "night";
+            /**
+             * Timeofday
+             * @default night
+             * @enum {string}
+             */
+            timeOfDay: "morning" | "afternoon" | "evening" | "night";
+            /** Choiceid */
+            choiceId?: string | null;
+            /** Userquestion */
+            userQuestion?: string | null;
+            /**
+             * Refusedunrelatedquestion
+             * @default false
+             */
+            refusedUnrelatedQuestion: boolean;
+            refusalMessage?: components["schemas"]["LocalizedText"] | null;
+            /** Conditioncode */
+            conditionCode?: ("A" | "B" | "C") | null;
             /** Regionid */
             regionId: string;
             /** Year */
@@ -707,9 +927,35 @@ export interface components {
             totalElapsedSeconds: number;
             /** Totalcostkrw */
             totalCostKrw: number;
-            /** Handoverdurationseconds */
+            /**
+             * Carryoverelapsedseconds
+             * @default 0
+             */
+            carryOverElapsedSeconds: number;
+            /**
+             * Carryovercostkrw
+             * @default 0
+             */
+            carryOverCostKrw: number;
+            /**
+             * Cumulativeelapsedseconds
+             * @default 0
+             */
+            cumulativeElapsedSeconds: number;
+            /**
+             * Cumulativecostkrw
+             * @default 0
+             */
+            cumulativeCostKrw: number;
+            /**
+             * Handoverdurationseconds
+             * @default 0
+             */
             handoverDurationSeconds: number;
-            /** Oncallprenotified */
+            /**
+             * Oncallprenotified
+             * @default false
+             */
             onCallPreNotified: boolean;
             qaSummary: components["schemas"]["QaVerificationSummary"];
         };
@@ -721,7 +967,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "product_action" | "medical_contact" | "ambulance_dispatch" | "hospital_handover";
+            kind: "product_action" | "resident_action" | "medical_contact" | "ambulance_dispatch" | "hospital_handover";
             /** Actorid */
             actorId: string;
             actorLabel: components["schemas"]["LocalizedText"];
@@ -780,6 +1026,17 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** StreetlightItem */
+        StreetlightItem: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Z */
+            z: number;
+            /** Yawrad */
+            yawRad: number;
+        };
         /** TerrainData */
         TerrainData: {
             /** Regionid */
@@ -832,6 +1089,21 @@ export interface components {
              */
             turnCount: number;
         };
+        /** TreePlacementItem */
+        TreePlacementItem: {
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Z */
+            z: number;
+            /** Variant */
+            variant: number;
+            /** Scale */
+            scale: number;
+            /** Yawrad */
+            yawRad: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -845,12 +1117,75 @@ export interface components {
             /** Context */
             ctx?: Record<string, never>;
         };
+        /** VillageStopItem */
+        VillageStopItem: {
+            /** Id */
+            id: string;
+            name: components["schemas"]["LocalizedText"];
+            /** Roadnodeid */
+            roadNodeId: string;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Z */
+            z: number;
+            /** Yawrad */
+            yawRad: number;
+        };
         /** Waterway */
         Waterway: {
             /** Type */
             type: string;
             /** Points */
             points: number[][];
+        };
+        /** WorldData */
+        WorldData: {
+            /** Worldid */
+            worldId: string;
+            /** Regionid */
+            regionId: string;
+            /** Year */
+            year: number;
+            /**
+             * Versionmode
+             * @enum {string}
+             */
+            versionMode: "ideal" | "reality";
+            /**
+             * Worlddatastatus
+             * @enum {string}
+             */
+            worldDataStatus: "human_temporary" | "gemini_generated";
+            worldDataBadge: components["schemas"]["LocalizedText"];
+            worldDataNote: components["schemas"]["LocalizedText"];
+            /** Ispost2027Prediction */
+            isPost2027Prediction: boolean;
+            predictionBanner: components["schemas"]["LocalizedText"];
+            predictionReasons: components["schemas"]["PredictionReasons"];
+            arrivalIntro: components["schemas"]["ArrivalIntro"];
+            monthlyLivingCost: components["schemas"]["MonthlyLivingCostItem"];
+            /** Products */
+            products: components["schemas"]["ProductSpec"][];
+            /** Facilities */
+            facilities: components["schemas"]["WorldFacilityItem"][];
+            /** Moments */
+            moments: components["schemas"]["DayMomentConfig"][];
+        };
+        /** WorldFacilityItem */
+        WorldFacilityItem: {
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            name: components["schemas"]["LocalizedText"];
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "fact" | "plan" | "assumption";
+            note: components["schemas"]["LocalizedText"];
         };
     };
     responses: never;
@@ -917,12 +1252,47 @@ export interface operations {
         parameters: {
             query?: {
                 scenarioId?: string;
+                carryOverElapsedSeconds?: number;
+                carryOverCostKrw?: number;
             };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_simulate_moment_api_simulate_moment_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SimulateMomentRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

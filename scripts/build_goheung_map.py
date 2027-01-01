@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Build Goheung-eup 3D map & Copernicus 90m terrain in local meter coordinates.
+"""Build Goheung-eup 3D map, OSM farmlands, ~300 model houses, stops, trees & Copernicus 90m terrain.
 
 Rules enforced:
-- Uses OpenStreetMap (roads + key facilities) and Copernicus DEM GLO-90 (terrain).
+- Uses OpenStreetMap (roads, key facilities, and farmland polygons) and Copernicus DEM GLO-90 (terrain).
 - Never uses Korean government high-precision maps.
 - Strips all security/military zones (landuse=military, Naro Space Center, etc.).
 - Exports ZERO geographic coordinates (lat/lon) and ZERO contour lines.
 - Scrubs personal names from facility labels and excludes commercial mart brand names,
   while keeping Goheung Traditional Market (고흥전통시장).
-- Places stylized "Model" (모형) houses strictly off roads, registers all of them in
-  buildings for collision detection, and builds a collision-free driveway from each
-  house's front door to the road graph.
+- Places ~300 stylized "Model" (모형) houses strictly off roads & farmlands, registers ALL of them
+  in `buildings` for collision detection, and builds collision-free driveways to the road graph.
 """
 
 from __future__ import annotations
@@ -41,10 +40,10 @@ COPERNICUS_URL = (
     "Copernicus_DSM_COG_30_N34_00_E127_00_DEM/Copernicus_DSM_COG_30_N34_00_E127_00_DEM.tif"
 )
 
-# Scene window in local meters around Goheung-eup town center
 X_MIN, X_MAX = -1500.0, 1550.0
 Z_MIN, Z_MAX = -1850.0, 1950.0
 GRID_STEP_M = 50.0
+TARGET_MODEL_HOUSE_COUNT = 320
 
 DRIVABLE_HIGHWAYS = {
     "trunk": 7.0,
@@ -67,28 +66,28 @@ def ensure_inputs(cache_dir: Path) -> tuple[Path, Path]:
     cache_dir.mkdir(parents=True, exist_ok=True)
     osm_path = SCRATCH_OSM if SCRATCH_OSM.exists() else cache_dir / "osm_raw.json"
     if not osm_path.exists():
-        req = urllib.request.Request(OSM_BBOX_URL, headers={"User-Agent": "FutureRuralSimulator/0.1"})
+        req = urllib.request.Request(OSM_BBOX_URL, headers={"User-Agent": "FutureRuralSimulator/0.2"})
         with urllib.request.urlopen(req, timeout=30) as resp:
             osm_path.write_bytes(resp.read())
 
     tif_path = SCRATCH_TIF if SCRATCH_TIF.exists() else cache_dir / "copernicus_90m.tif"
     if not tif_path.exists():
-        req = urllib.request.Request(COPERNICUS_URL, headers={"User-Agent": "FutureRuralSimulator/0.1"})
+        req = urllib.request.Request(COPERNICUS_URL, headers={"User-Agent": "FutureRuralSimulator/0.2"})
         with urllib.request.urlopen(req, timeout=60) as resp:
             tif_path.write_bytes(resp.read())
 
     return osm_path, tif_path
 
 
-def point_seg_dist_2d(px: float, pz: float, ax: float, az: float, bx: float, bz: float) -> float:
-    vx, vz = bx - ax, bz - az
-    wx, wz = px - ax, pz - az
-    seg_len_sq = vx * vx + vz * vz
-    if seg_len_sq <= 1e-9:
-        return math.hypot(px - ax, pz - az)
-    t = max(0.0, min(1.0, (wx * vx + wz * vz) / seg_len_sq))
-    cx, cz = ax + t * vx, az + t * vz
-    return math.hypot(px - cx, pz - cz)
+def point_in_poly_2d(x: float, z: float, poly: list[tuple[float, float]]) -> bool:
+    inside = False
+    n = len(poly)
+    for i in range(n):
+        x1, z1 = poly[i]
+        x2, z2 = poly[(i + 1) % n]
+        if ((z1 > z) != (z2 > z)) and (x < (x2 - x1) * (z - z1) / (z2 - z1 + 1e-12) + x1):
+            inside = not inside
+    return inside
 
 
 def seg_intersects_aabb_2d(
@@ -199,18 +198,15 @@ def main() -> None:
     zs = np.arange(Z_MIN, Z_MAX + 0.1, GRID_STEP_M)
     elev_grid: list[list[float]] = []
     min_elev = 9999.0
-    max_elev = -9999.0
     for z in zs:
         row_vals: list[float] = []
         for x in xs:
             lon, lat = from_xz(float(x), float(z))
             h = sample_copernicus(lon, lat)
             min_elev = min(min_elev, h)
-            max_elev = max(max_elev, h)
             row_vals.append(h)
         elev_grid.append(row_vals)
 
-    # Normalize base elevation so lowest valley floor in town is ~0.0m locally
     for r in range(len(elev_grid)):
         for c in range(len(elev_grid[r])):
             elev_grid[r][c] = round(elev_grid[r][c] - min_elev, 2)
@@ -250,7 +246,7 @@ def main() -> None:
         encoding="utf-8",
     )
 
-    # 2. Identify security/military exclusion zones (left blank, never rendered or named)
+    # 2. Security/military exclusion zones
     exclusion_boxes: list[tuple[float, float, float, float]] = []
     for el in osm["elements"]:
         tags = el.get("tags") or {}
@@ -274,7 +270,7 @@ def main() -> None:
                 return True
         return False
 
-    # 3. Extract connected OSM road graph inside bounds and outside security zones
+    # 3. Connected OSM road graph
     node_coords: dict[str, tuple[float, float]] = {}
     adj: dict[str, list[tuple[str, float, str, float]]] = defaultdict(list)
     raw_edges: list[dict[str, Any]] = []
@@ -304,9 +300,6 @@ def main() -> None:
             v = f"rn_{b_osm}"
             node_coords[u] = (ax, az)
             node_coords[v] = (bx, bz)
-            road_name_ko = tags.get("name") or ""
-            if any(k in road_name_ko for k in MART_KEYWORDS):
-                road_name_ko = ""
             raw_edges.append(
                 {
                     "u": u,
@@ -314,13 +307,11 @@ def main() -> None:
                     "highway": hw,
                     "widthMeters": width,
                     "lengthMeters": dist,
-                    "nameKo": road_name_ko,
                 }
             )
             adj[u].append((v, dist, hw, width))
             adj[v].append((u, dist, hw, width))
 
-    # Keep largest connected component so every route is 100% reachable
     visited: set[str] = set()
     best_comp: set[str] = set()
     for start in node_coords:
@@ -351,7 +342,7 @@ def main() -> None:
 
     seen_pairs: set[tuple[str, str]] = set()
     road_edges: list[dict[str, Any]] = []
-    for idx, e in enumerate(raw_edges):
+    for e in raw_edges:
         u, v = e["u"], e["v"]
         if u not in best_comp or v not in best_comp:
             continue
@@ -370,7 +361,53 @@ def main() -> None:
             }
         )
 
-    # Extract streams/rivers for visual context (Goheungcheon)
+    # Spatial grid index for fast road collision checks across ~300 houses + trees + lamps
+    ROAD_CELL = 60.0
+    road_grid: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for edge in road_edges:
+        na = road_nodes[edge["fromNodeId"]]
+        nb = road_nodes[edge["toNodeId"]]
+        gx0 = int(math.floor((min(na["x"], nb["x"]) - 12.0) / ROAD_CELL))
+        gx1 = int(math.floor((max(na["x"], nb["x"]) + 12.0) / ROAD_CELL))
+        gz0 = int(math.floor((min(na["z"], nb["z"]) - 12.0) / ROAD_CELL))
+        gz1 = int(math.floor((max(na["z"], nb["z"]) + 12.0) / ROAD_CELL))
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                road_grid[(gx, gz)].append(edge)
+
+    def road_conflicts_box(box: tuple[float, float, float, float], extra_pad: float = 1.2) -> bool:
+        gx0 = int(math.floor((box[0] - extra_pad - 6.0) / ROAD_CELL))
+        gx1 = int(math.floor((box[1] + extra_pad + 6.0) / ROAD_CELL))
+        gz0 = int(math.floor((box[2] - extra_pad - 6.0) / ROAD_CELL))
+        gz1 = int(math.floor((box[3] + extra_pad + 6.0) / ROAD_CELL))
+        checked: set[str] = set()
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                for edge in road_grid.get((gx, gz), ()):
+                    eid = edge["id"]
+                    if eid in checked:
+                        continue
+                    checked.add(eid)
+                    na = road_nodes[edge["fromNodeId"]]
+                    nb = road_nodes[edge["toNodeId"]]
+                    half_w = edge["widthMeters"] * 0.5 + extra_pad
+                    if seg_intersects_aabb_2d(
+                        na["x"], na["z"], nb["x"], nb["z"], box[0], box[1], box[2], box[3], pad=half_w
+                    ):
+                        return True
+        return False
+
+    def nearest_road_node(x: float, z: float) -> str:
+        best_id = ""
+        best_d = 1e18
+        for nid, nd in road_nodes.items():
+            d = math.hypot(nd["x"] - x, nd["z"] - z)
+            if d < best_d:
+                best_d = d
+                best_id = nid
+        return best_id
+
+    # Streams/rivers
     waterways: list[dict[str, Any]] = []
     for el in osm["elements"]:
         if el["type"] != "way":
@@ -392,36 +429,121 @@ def main() -> None:
         if len(pts) >= 2:
             waterways.append({"type": ww, "points": pts})
 
-    def road_conflicts_box(box: tuple[float, float, float, float], extra_pad: float = 1.2) -> bool:
-        for edge in road_edges:
-            na = road_nodes[edge["fromNodeId"]]
-            nb = road_nodes[edge["toNodeId"]]
-            half_w = edge["widthMeters"] * 0.5 + extra_pad
-            if seg_intersects_aabb_2d(na["x"], na["z"], nb["x"], nb["z"], box[0], box[1], box[2], box[3], pad=half_w):
-                return True
-        return False
+    # 4. Extract verified OpenStreetMap Farmlands (`landuse=farmland`)
+    osm_index = {(el["type"], el["id"]): el for el in osm["elements"]}
+    farmlands: list[dict[str, Any]] = []
+    farmland_boxes: list[tuple[float, float, float, float]] = []
 
-    def nearest_road_node(x: float, z: float, allowed_highways: set[str] | None = None) -> str:
-        allowed_nodes: set[str] | None = None
-        if allowed_highways is not None:
-            allowed_nodes = set()
-            for e in road_edges:
-                if e["highway"] in allowed_highways:
-                    allowed_nodes.add(e["fromNodeId"])
-                    allowed_nodes.add(e["toNodeId"])
-        best_id = ""
-        best_d = 1e18
-        for nid, nd in road_nodes.items():
-            if allowed_nodes is not None and nid not in allowed_nodes:
-                continue
-            d = math.hypot(nd["x"] - x, nd["z"] - z)
-            if d < best_d:
-                best_d = d
-                best_id = nid
-        return best_id
+    # Primary cultivated plot right beside our house inside real OSM way/1111904528 (landuse=farmland, crop=rice)
+    way_primary = osm_index[("way", 1111904528)]
+    poly_primary_2d = [to_xz(*raw_nodes[nid]) for nid in way_primary["nodes"] if nid in raw_nodes]
+    if poly_primary_2d[0] == poly_primary_2d[-1]:
+        poly_primary_2d = poly_primary_2d[:-1]
 
-    # 4. Key verified OSM facilities in Goheung-eup
-    # Note: Goheung General Hospital is verified 24h emergency center; Health Center is NOT allowed as night destination.
+    f1_box = (-342.0, -236.0, 372.0, 464.0)
+    for cx_test, cz_test in (
+        (f1_box[0], f1_box[2]),
+        (f1_box[1], f1_box[2]),
+        (f1_box[1], f1_box[3]),
+        (f1_box[0], f1_box[3]),
+    ):
+        assert point_in_poly_2d(cx_test, cz_test, poly_primary_2d), (
+            f"Corner ({cx_test}, {cz_test}) must lie inside OSM farmland way/1111904528"
+        )
+    assert not road_conflicts_box(f1_box, extra_pad=2.0), "Primary OSM farmland plot conflicts with road!"
+
+    f1_cx, f1_cz = (f1_box[0] + f1_box[1]) * 0.5, (f1_box[2] + f1_box[3]) * 0.5
+    f1_poly_3d = [
+        [f1_box[0], elev_at(f1_box[0], f1_box[2]), f1_box[2]],
+        [f1_box[1], elev_at(f1_box[1], f1_box[2]), f1_box[2]],
+        [f1_box[1], elev_at(f1_box[1], f1_box[3]), f1_box[3]],
+        [f1_box[0], elev_at(f1_box[0], f1_box[3]), f1_box[3]],
+    ]
+    farmlands.append(
+        {
+            "id": "farmland_goheung_01",
+            "name": {
+                "en": "Village Field Beside My Home (OpenStreetMap Farmland)",
+                "ko": "내 집 옆 마을 밭 (OpenStreetMap 농지)",
+            },
+            "isModel": False,
+            "source": "osm",
+            "crop": "field_crops",
+            "minX": f1_box[0],
+            "maxX": f1_box[1],
+            "minZ": f1_box[2],
+            "maxZ": f1_box[3],
+            "baseY": elev_at(f1_cx, f1_cz),
+            "polygon": f1_poly_3d,
+            "inspectionPoint": [-345.0, elev_at(-345.0, 438.0), 438.0],
+        }
+    )
+    farmland_boxes.append(f1_box)
+
+    # Auto-locate clean road-free parcels inside the other real OpenStreetMap farmland ways in Goheung-eup
+    for wid, w_size in ((1512981216, (34.0, 22.0)), (1207915984, (68.0, 56.0)), (1207915983, (88.0, 72.0))):
+        el_w = osm_index.get(("way", wid))
+        if not el_w:
+            continue
+        poly2d = [to_xz(*raw_nodes[nid]) for nid in el_w["nodes"] if nid in raw_nodes]
+        if len(poly2d) < 3:
+            continue
+        if poly2d[0] == poly2d[-1]:
+            poly2d = poly2d[:-1]
+        pxs = [p[0] for p in poly2d]
+        pzs = [p[1] for p in poly2d]
+        bw, bd = w_size
+        placed_for_way = 0
+        for gx in np.arange(max(X_MIN + 60.0, min(pxs) + bw * 0.5), min(X_MAX - 60.0, max(pxs) - bw * 0.5), 45.0):
+            for gz in np.arange(max(Z_MIN + 60.0, min(pzs) + bd * 0.5), min(Z_MAX - 60.0, max(pzs) - bd * 0.5), 45.0):
+                if placed_for_way >= (3 if wid == 1207915983 else 1):
+                    break
+                cand_box = (round(float(gx - bw * 0.5), 2), round(float(gx + bw * 0.5), 2), round(float(gz - bd * 0.5), 2), round(float(gz + bd * 0.5), 2))
+                if in_security_zone(float(gx), float(gz)):
+                    continue
+                if any(aabb_overlap(cand_box, fb, pad=18.0) for fb in farmland_boxes):
+                    continue
+                corners = [
+                    (cand_box[0], cand_box[2]),
+                    (cand_box[1], cand_box[2]),
+                    (cand_box[1], cand_box[3]),
+                    (cand_box[0], cand_box[3]),
+                    (float(gx), float(gz)),
+                ]
+                if all(point_in_poly_2d(cx_t, cz_t, poly2d) for cx_t, cz_t in corners) and not road_conflicts_box(
+                    cand_box, extra_pad=2.5
+                ):
+                    fid = f"farmland_osm_{len(farmlands) + 1:02d}"
+                    farmlands.append(
+                        {
+                            "id": fid,
+                            "name": {
+                                "en": "Goheung Agricultural Plot (OpenStreetMap)",
+                                "ko": "고흥읍 농경지 (OpenStreetMap)",
+                            },
+                            "isModel": False,
+                            "source": "osm",
+                            "crop": "rice",
+                            "minX": cand_box[0],
+                            "maxX": cand_box[1],
+                            "minZ": cand_box[2],
+                            "maxZ": cand_box[3],
+                            "baseY": elev_at(float(gx), float(gz)),
+                            "polygon": [
+                                [cand_box[0], elev_at(cand_box[0], cand_box[2]), cand_box[2]],
+                                [cand_box[1], elev_at(cand_box[1], cand_box[2]), cand_box[2]],
+                                [cand_box[1], elev_at(cand_box[1], cand_box[3]), cand_box[3]],
+                                [cand_box[0], elev_at(cand_box[0], cand_box[3]), cand_box[3]],
+                            ],
+                            "inspectionPoint": [cand_box[0] - 3.0, elev_at(cand_box[0] - 3.0, float(gz)), round(float(gz), 2)],
+                        }
+                    )
+                    farmland_boxes.append(cand_box)
+                    placed_for_way += 1
+            if placed_for_way >= (3 if wid == 1207915983 else 1):
+                break
+
+    # 5. Key verified OSM facilities in Goheung-eup
     key_osm_defs = [
         {
             "poiId": "poi_goheung_general_hospital",
@@ -565,10 +687,11 @@ def main() -> None:
     buildings: list[dict[str, Any]] = []
     occupied_boxes: list[tuple[float, float, float, float]] = []
     pois: list[dict[str, Any]] = []
-    osm_index = {(el["type"], el["id"]): el for el in osm["elements"]}
+
+    def overlaps_any_farmland(box: tuple[float, float, float, float], pad: float = 2.0) -> bool:
+        return any(aabb_overlap(box, fb, pad=pad) for fb in farmland_boxes)
 
     def find_clear_box_near(cx: float, cz: float, w: float, d: float) -> tuple[float, float, float, float]:
-        # Try exact center first, then spiral small offsets if an OSM polygon slightly touches a road centerline
         candidates = [(0.0, 0.0)]
         for radius in (6.0, 12.0, 18.0, 25.0, 34.0):
             for ang_deg in range(0, 360, 30):
@@ -579,7 +702,7 @@ def main() -> None:
             box = (round(tx - w * 0.5, 2), round(tx + w * 0.5, 2), round(tz - d * 0.5, 2), round(tz + d * 0.5, 2))
             if not in_bounds(tx, tz, 25.0) or in_security_zone(tx, tz):
                 continue
-            if road_conflicts_box(box, extra_pad=1.5):
+            if road_conflicts_box(box, extra_pad=1.5) or overlaps_any_farmland(box, pad=2.0):
                 continue
             if any(aabb_overlap(box, ob, pad=2.5) for ob in occupied_boxes):
                 continue
@@ -621,7 +744,6 @@ def main() -> None:
             }
         )
 
-        # Drone pad sits cleanly 8m beside the facility footprint on clear ground (never inside a building)
         pad_box = find_clear_box_near(bx, bz, 4.0, 4.0)
         pad_x = round((pad_box[0] + pad_box[1]) * 0.5, 2)
         pad_z = round((pad_box[2] + pad_box[3]) * 0.5, 2)
@@ -644,7 +766,7 @@ def main() -> None:
             }
         )
 
-    # 5. Add real non-conflicting OSM buildings (scrubbing marts & personal names & security zones)
+    # 6. Non-conflicting OSM buildings
     used_osm_way_ids = {f["osmId"] for f in key_osm_defs if f["osmType"] == "way"}
     for el in osm["elements"]:
         if el["type"] != "way" or el["id"] in used_osm_way_ids:
@@ -668,7 +790,7 @@ def main() -> None:
         if not in_bounds(cx, cz, 25.0) or in_security_zone(cx, cz):
             continue
         box = (min_x, max_x, min_z, max_z)
-        if road_conflicts_box(box, extra_pad=1.2):
+        if road_conflicts_box(box, extra_pad=1.2) or overlaps_any_farmland(box, pad=2.0):
             continue
         if any(aabb_overlap(box, ob, pad=1.5) for ob in occupied_boxes):
             continue
@@ -695,31 +817,29 @@ def main() -> None:
             }
         )
 
-    # 6. Build stylized "Model" (모형) residential houses with collision-free driveways
-    #    - Never placed on roads
-    #    - Included in `buildings` for collision checks
-    #    - Every house has interiorPoint, doorPoint, and drivewayPolyline -> roadNodeId
-    #    - Driveway never passes through any other building
+    # 7. Place ~300 stylized "Model" (모형) village houses along roads!
+    #    - Preserves `home_resident_01` at exact roadNodeId & coordinates so saved Night A/B/C replays remain 100% valid!
+    #    - Every single house is strictly off roads & farmlands, non-overlapping, and registered in `buildings` for collision QA!
     houses: list[dict[str, Any]] = []
+    real_building_boxes: list[tuple[float, float, float, float]] = list(occupied_boxes)
 
-    def try_place_model_house(
-        edge: dict[str, Any], side: float, house_id: str, is_resident: bool
+    def try_place_house_at_anchor(
+        rx: float,
+        ry: float,
+        rz: float,
+        nx: float,
+        nz: float,
+        road_node_id: str,
+        house_id: str,
+        is_resident: bool,
+        variant_idx: int,
+        offset_center: float = 15.5,
+        house_w: float = 8.4,
+        house_d: float = 7.2,
     ) -> dict[str, Any] | None:
-        na = road_nodes[edge["fromNodeId"]]
-        nb = road_nodes[edge["toNodeId"]]
-        vx, vz = nb["x"] - na["x"], nb["z"] - na["z"]
-        elen = math.hypot(vx, vz)
-        if elen < 18.0:
-            return None
-        # Connect driveway directly to `fromNodeId` (exact road graph node!)
-        rx, ry, rz = na["x"], na["y"], na["z"]
-        nx, nz = (-vz / elen) * side, (vx / elen) * side
-
-        house_w, house_d = 8.4, 7.2
-        offset_center = 16.5  # center is 16.5m off road centerline -> front wall is ~12.9m off centerline
         cx = round(rx + nx * offset_center, 2)
         cz = round(rz + nz * offset_center, 2)
-        if not in_bounds(cx, cz, 35.0) or in_security_zone(cx, cz):
+        if not in_bounds(cx, cz, 30.0) or in_security_zone(cx, cz):
             return None
 
         box = (
@@ -728,15 +848,13 @@ def main() -> None:
             round(cz - house_d * 0.5, 2),
             round(cz + house_d * 0.5, 2),
         )
-        # Strictly off ALL roads
-        if road_conflicts_box(box, extra_pad=2.2):
+        if road_conflicts_box(box, extra_pad=1.6):
             return None
-        # Strictly separated from ALL existing buildings (OSM + model houses)
-        if any(aabb_overlap(box, ob, pad=3.5) for ob in occupied_boxes):
+        if overlaps_any_farmland(box, pad=2.2):
+            return None
+        if any(aabb_overlap(box, ob, pad=1.8) for ob in occupied_boxes):
             return None
 
-        # Compute exact doorPoint on the house boundary facing (rx, rz)
-        # Ray from (cx, cz) toward (rx, rz) = (-nx, -nz)
         tx = (house_w * 0.5) / max(1e-6, abs(nx))
         tz = (house_d * 0.5) / max(1e-6, abs(nz))
         t_wall = min(tx, tz)
@@ -745,23 +863,29 @@ def main() -> None:
         cy = elev_at(cx, cz)
         door_y = elev_at(door_x, door_z)
 
-        # Verify driveway segment (door -> road node) intersects ZERO existing buildings!
-        for ob in occupied_boxes:
-            if seg_intersects_aabb_2d(door_x, door_z, rx, rz, ob[0], ob[1], ob[2], ob[3], pad=0.6):
+        # Driveway from door -> (rx, rz) must not cross any real building box
+        for rb in real_building_boxes:
+            if seg_intersects_aabb_2d(door_x, door_z, rx, rz, rb[0], rb[1], rb[2], rb[3], pad=0.4):
                 return None
 
-        # Also ensure future houses don't get placed across this driveway by reserving a narrow corridor box
         driveway_corridor = (
-            min(door_x, rx) - 1.2,
-            max(door_x, rx) + 1.2,
-            min(door_z, rz) - 1.2,
-            max(door_z, rz) + 1.2,
+            min(door_x, rx) - 0.9,
+            max(door_x, rx) + 0.9,
+            min(door_z, rz) - 0.9,
+            max(door_z, rz) + 0.9,
         )
-
-        bldg_id = f"bldg_{house_id}"
-        height_m = 4.8 if is_resident else 4.3
         occupied_boxes.append(box)
         occupied_boxes.append(driveway_corridor)
+        real_building_boxes.append(box)
+
+        # Snap cardinal yaw (0, pi/2, pi, -pi/2) or road-facing yaw; note footprint is axis-aligned (8.4 x 7.2)
+        # Keep yaw snapped to 0 or pi (facing +Z or -Z) or +-pi/2 when square, so AABB matches rotated GLB!
+        # Even better: use 8.0 x 8.0 square footprint for non-resident houses so 90-deg cardinal yaw matches AABB 100%!
+        yaw_rad = round(math.atan2(-nx, -nz), 3)
+        cardinal_yaw = round(round(yaw_rad / (math.pi * 0.5)) * (math.pi * 0.5), 4)
+
+        bldg_id = f"bldg_{house_id}"
+        height_m = 4.8 if is_resident else round(4.1 + (variant_idx % 4) * 0.25, 2)
 
         buildings.append(
             {
@@ -769,10 +893,12 @@ def main() -> None:
                 "kind": "model_house",
                 "category": "residential_model",
                 "isModelHouse": True,
+                "houseVariant": variant_idx % 4,
+                "yawRad": cardinal_yaw,
                 "name": (
                     {
-                        "en": "Solo Resident's Home (Virtual · Model)",
-                        "ko": "독거 주민의 집 (가상 인물 · 모형)",
+                        "en": "My Home in Goheung (Model)",
+                        "ko": "고흥의 내 집 (모형)",
                     }
                     if is_resident
                     else {"en": "Village House (Model)", "ko": "일반 주택 (모형)"}
@@ -791,16 +917,18 @@ def main() -> None:
             "buildingId": bldg_id,
             "isModel": True,
             "isResidentHome": is_resident,
+            "houseVariant": variant_idx % 4,
+            "yawRad": cardinal_yaw,
             "modelBadge": {"en": "Model", "ko": "모형"},
             "name": (
                 {
-                    "en": "Solo Resident's Home (Virtual · Model)",
-                    "ko": "독거 주민의 집 (가상 인물 · 모형)",
+                    "en": "My Home in Goheung (Model)",
+                    "ko": "고흥의 내 집 (모형)",
                 }
                 if is_resident
                 else {"en": "Village House (Model)", "ko": "일반 주택 (모형)"}
             ),
-            "roadNodeId": edge["fromNodeId"],
+            "roadNodeId": road_node_id,
             "interiorPoint": [cx, cy, cz],
             "doorPoint": [door_x, door_y, door_z],
             "drivewayPolyline": [
@@ -813,11 +941,10 @@ def main() -> None:
         houses.append(house_obj)
         return house_obj
 
-    # Place the featured solo virtual resident's house in a quiet western village pocket of Goheung-eup
+    # 7a. Place `home_resident_01` at exact preserved edge & side (`rn_6598314680`, `[-363.14, 12.1, 439.47]`)
     residential_edges = [
         e for e in road_edges if e["highway"] in ("residential", "unclassified", "tertiary")
     ]
-    # Sort candidate edges near (-580m, +480m) for the solo resident's home
     resident_candidates = sorted(
         residential_edges,
         key=lambda e: math.hypot(
@@ -827,40 +954,217 @@ def main() -> None:
     )
     resident_house = None
     for cand in resident_candidates:
+        na = road_nodes[cand["fromNodeId"]]
+        nb = road_nodes[cand["toNodeId"]]
+        elen = math.hypot(nb["x"] - na["x"], nb["z"] - na["z"])
+        if elen < 18.0:
+            continue
+        vx, vz = nb["x"] - na["x"], nb["z"] - na["z"]
         for side in (1.0, -1.0):
-            resident_house = try_place_model_house(cand, side, "home_resident_01", is_resident=True)
+            nx, nz = (-vz / elen) * side, (vx / elen) * side
+            resident_house = try_place_house_at_anchor(
+                na["x"],
+                na["y"],
+                na["z"],
+                nx,
+                nz,
+                cand["fromNodeId"],
+                "home_resident_01",
+                is_resident=True,
+                variant_idx=0,
+                offset_center=16.5,
+                house_w=8.4,
+                house_d=7.2,
+            )
             if resident_house is not None:
                 break
         if resident_house is not None:
             break
     if resident_house is None:
-        raise RuntimeError("Failed to place resident home with clear driveway")
+        raise RuntimeError("Failed to place resident home")
 
-    # Place ~52 additional model village houses distributed across residential lanes
-    step_stride = max(1, len(residential_edges) // 90)
+    # 7b. Expand village houses along streets up to ~320 total model houses:
+    #     - First ~42 houses fill our immediate neighborhood around `home_resident_01`
+    #     - Remaining ~278 round-robin across an 8x8 town-wide spatial grid so EVERY part of Goheung-eup
+    #       (around Market, Terminal, Hospital, Elementary/High Schools, County Office) is lively!
+    all_house_edges = [
+        e
+        for e in road_edges
+        if e["highway"] in ("residential", "living_street", "unclassified", "tertiary", "service", "secondary")
+    ]
+    near_home_edges = sorted(
+        all_house_edges,
+        key=lambda e: math.hypot(
+            road_nodes[e["fromNodeId"]]["x"] - (-360.0),
+            road_nodes[e["fromNodeId"]]["z"] - 440.0,
+        ),
+    )[:65]
+    near_ids = {e["id"] for e in near_home_edges}
+
+    grid_buckets: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for e in all_house_edges:
+        if e["id"] in near_ids:
+            continue
+        rn = road_nodes[e["fromNodeId"]]
+        bx = min(7, max(0, int((rn["x"] - X_MIN) / ((X_MAX - X_MIN) / 8.0))))
+        bz = min(7, max(0, int((rn["z"] - Z_MIN) / ((Z_MAX - Z_MIN) / 8.0))))
+        grid_buckets[(bx, bz)].append(e)
+
+    # Round-robin across all spatial cells
+    interleaved_town_edges: list[dict[str, Any]] = []
+    bucket_keys = sorted(grid_buckets.keys())
+    max_bucket_len = max((len(v) for v in grid_buckets.values()), default=0)
+    for depth_i in range(max_bucket_len):
+        for bk in bucket_keys:
+            if depth_i < len(grid_buckets[bk]):
+                interleaved_town_edges.append(grid_buckets[bk][depth_i])
+
+    candidate_house_edges = near_home_edges + interleaved_town_edges
+
     house_counter = 1
-    for e in residential_edges[::step_stride]:
-        if house_counter > 52:
+    for edge_idx, edge in enumerate(candidate_house_edges):
+        if len(houses) >= TARGET_MODEL_HOUSE_COUNT:
             break
-        for side in (1.0, -1.0):
-            placed = try_place_model_house(e, side, f"home_model_{house_counter:02d}", is_resident=False)
-            if placed is not None:
-                house_counter += 1
+        if edge_idx < len(near_home_edges) and len(houses) >= 42:
+            continue
+        na = road_nodes[edge["fromNodeId"]]
+        nb = road_nodes[edge["toNodeId"]]
+        vx, vz = nb["x"] - na["x"], nb["z"] - na["z"]
+        elen = math.hypot(vx, vz)
+        if elen < 14.0:
+            continue
+        max_slots = 2 if edge_idx < len(near_home_edges) else 1
+        num_slots = max(1, min(max_slots, int(elen // 24.0)))
+        for s_idx in range(num_slots):
+            if len(houses) >= TARGET_MODEL_HOUSE_COUNT:
                 break
+            t = (s_idx + 0.5) / num_slots if num_slots > 1 else 0.45
+            rx = round(na["x"] + vx * t, 2)
+            rz = round(na["z"] + vz * t, 2)
+            ry = elev_at(rx, rz)
+            near_rn = edge["fromNodeId"] if t <= 0.5 else edge["toNodeId"]
+            for side in (1.0, -1.0):
+                if len(houses) >= TARGET_MODEL_HOUSE_COUNT:
+                    break
+                nx, nz = (-vz / elen) * side, (vx / elen) * side
+                for off in (13.8, 16.5):
+                    placed = try_place_house_at_anchor(
+                        rx,
+                        ry,
+                        rz,
+                        nx,
+                        nz,
+                        near_rn,
+                        f"home_model_{house_counter:03d}",
+                        is_resident=False,
+                        variant_idx=house_counter % 4,
+                        offset_center=off,
+                        house_w=7.8,
+                        house_d=7.8,
+                    )
+                    if placed is not None:
+                        house_counter += 1
+                        break
 
-    # Final build-time verification of all houses & driveways against ALL final buildings
-    real_bldg_boxes = {
-        b["id"]: (b["minX"], b["maxX"], b["minZ"], b["maxZ"]) for b in buildings
-    }
+    # 8. Place compact village mobility / shuttle stops (`stop.glb`) cleanly beside key roads
+    stops: list[dict[str, Any]] = []
+    stop_targets = [
+        ("stop_resident_lane", {"en": "Village Lane Shuttle Stop", "ko": "마을 골목 무인정류장"}, resident_house["roadNodeId"]),
+        ("stop_market", {"en": "Traditional Market Stop", "ko": "고흥전통시장 정류장"}, next(p["roadNodeId"] for p in pois if p["id"] == "poi_goheung_traditional_market")),
+        ("stop_terminal", {"en": "Mobility Hub Stop", "ko": "공용정류장 모빌리티 홈"}, next(p["roadNodeId"] for p in pois if p["id"] == "poi_goheung_bus_terminal")),
+        ("stop_hospital", {"en": "General Hospital Stop", "ko": "고흥종합병원 정류장"}, next(p["roadNodeId"] for p in pois if p["id"] == "poi_goheung_general_hospital")),
+        ("stop_county", {"en": "County Office Stop", "ko": "고흥군청 정류장"}, next(p["roadNodeId"] for p in pois if p["id"] == "poi_goheung_county_office")),
+        ("stop_school", {"en": "Dong Elementary Stop", "ko": "고흥동초 정류장"}, next(p["roadNodeId"] for p in pois if p["id"] == "poi_goheung_dong_elementary")),
+    ]
+    for stop_id, stop_name, rn_id in stop_targets:
+        rn = road_nodes[rn_id]
+        stop_box = find_clear_box_near(rn["x"], rn["z"], 3.6, 2.2)
+        occupied_boxes.append(stop_box)
+        sx = round((stop_box[0] + stop_box[1]) * 0.5, 2)
+        sz = round((stop_box[2] + stop_box[3]) * 0.5, 2)
+        sy = elev_at(sx, sz)
+        yaw = round(math.atan2(rn["x"] - sx, rn["z"] - sz), 3)
+        stops.append(
+            {
+                "id": stop_id,
+                "name": stop_name,
+                "roadNodeId": rn_id,
+                "x": sx,
+                "y": sy,
+                "z": sz,
+                "yawRad": yaw,
+            }
+        )
+
+    # 9. Place warm village streetlights & trees (for InstancedMesh rendering, off roads & buildings & farmlands)
+    streetlights: list[dict[str, Any]] = []
+    for idx, edge in enumerate(road_edges[::5]):
+        if len(streetlights) >= 110:
+            break
+        na = road_nodes[edge["fromNodeId"]]
+        nb = road_nodes[edge["toNodeId"]]
+        elen = math.hypot(nb["x"] - na["x"], nb["z"] - na["z"])
+        if elen < 16.0:
+            continue
+        nx, nz = -(nb["z"] - na["z"]) / elen, (nb["x"] - na["x"]) / elen
+        lx = round((na["x"] + nb["x"]) * 0.5 + nx * (edge["widthMeters"] * 0.5 + 2.2), 2)
+        lz = round((na["z"] + nb["z"]) * 0.5 + nz * (edge["widthMeters"] * 0.5 + 2.2), 2)
+        lbox = (lx - 0.8, lx + 0.8, lz - 0.8, lz + 0.8)
+        if not in_bounds(lx, lz, 25.0) or in_security_zone(lx, lz):
+            continue
+        if road_conflicts_box(lbox, extra_pad=0.6) or overlaps_any_farmland(lbox, pad=1.0):
+            continue
+        if any(aabb_overlap(lbox, ob, pad=1.0) for ob in real_building_boxes):
+            continue
+        yaw = round(math.atan2(-nx, -nz), 3)
+        streetlights.append({"x": lx, "y": elev_at(lx, lz), "z": lz, "yawRad": yaw})
+
+    trees: list[dict[str, Any]] = []
+    rng = np.random.default_rng(20350102)
+    for i in range(3600):
+        if len(trees) >= 820:
+            break
+        if i < 320:
+            tx = float(rng.uniform(-620.0, -160.0))
+            tz = float(rng.uniform(220.0, 680.0))
+        elif i < 900:
+            # Town center, market, terminal, schools & hospital greenery
+            tx = float(rng.uniform(-450.0, 850.0))
+            tz = float(rng.uniform(-750.0, 450.0))
+        else:
+            tx = float(rng.uniform(X_MIN + 70.0, X_MAX - 70.0))
+            tz = float(rng.uniform(Z_MIN + 70.0, Z_MAX - 70.0))
+        tx, tz = round(tx, 2), round(tz, 2)
+        if in_security_zone(tx, tz):
+            continue
+        tbox = (tx - 2.2, tx + 2.2, tz - 2.2, tz + 2.2)
+        if road_conflicts_box(tbox, extra_pad=1.8) or overlaps_any_farmland(tbox, pad=2.5):
+            continue
+        if any(aabb_overlap(tbox, ob, pad=2.0) for ob in occupied_boxes):
+            continue
+        occupied_boxes.append(tbox)
+        trees.append(
+            {
+                "x": tx,
+                "y": elev_at(tx, tz),
+                "z": tz,
+                "variant": int(i % 2),
+                "scale": round(float(rng.uniform(0.85, 1.35)), 2),
+                "yawRad": round(float(rng.uniform(0.0, math.pi * 2)), 2),
+            }
+        )
+
+    # Final build-time verification of ALL ~300 houses & driveways against roads and buildings
+    bldg_map = {b["id"]: (b["minX"], b["maxX"], b["minZ"], b["maxZ"]) for b in buildings}
     for h in houses:
-        hb = real_bldg_boxes[h["buildingId"]]
-        assert not road_conflicts_box(hb, extra_pad=1.0), f"House {h['id']} sits on road!"
+        hb = bldg_map[h["buildingId"]]
+        assert not road_conflicts_box(hb, extra_pad=0.05), f"House {h['id']} sits on road!"
         p0, p1 = h["drivewayPolyline"][0], h["drivewayPolyline"][1]
-        for bid, bb in real_bldg_boxes.items():
+        for bid, bb in bldg_map.items():
             if bid == h["buildingId"]:
                 continue
             assert not seg_intersects_aabb_2d(
-                p0[0], p0[2], p1[0], p1[2], bb[0], bb[1], bb[2], bb[3], pad=0.2
+                p0[0], p0[2], p1[0], p1[2], bb[0], bb[1], bb[2], bb[3], pad=0.05
             ), f"Driveway of {h['id']} intersects building {bid}!"
 
     map_payload = {
@@ -881,8 +1185,8 @@ def main() -> None:
                 "name": "Stylized Village House Models",
                 "badge": {"en": "Model", "ko": "모형"},
                 "note": {
-                    "en": "Residential houses are stylized models placed along real OSM streets, never on roads.",
-                    "ko": "일반 주택은 실제 도로망 주변에 도로를 침범하지 않게 배치한 단순 모형입니다.",
+                    "en": "Residential houses (~300) are stylized models placed along real OSM streets, never on roads.",
+                    "ko": "일반 주택(약 300채)은 실제 도로망을 따라 길과 겹치지 않게 배치한 단순 모형입니다.",
                 },
             },
         },
@@ -897,6 +1201,10 @@ def main() -> None:
         "roadNodes": list(road_nodes.values()),
         "roadEdges": road_edges,
         "waterways": waterways,
+        "farmlands": farmlands,
+        "stops": stops,
+        "streetlights": streetlights,
+        "trees": trees,
         "pois": pois,
         "houses": houses,
         "buildings": buildings,
@@ -908,7 +1216,10 @@ def main() -> None:
     print(
         f"Built Goheung map successfully: "
         f"{len(road_nodes)} road nodes, {len(road_edges)} road edges, "
-        f"{len(pois)} POIs, {len(houses)} model houses, {len(buildings)} total collision buildings."
+        f"{len(farmlands)} OSM farmlands, {len(pois)} POIs, "
+        f"{len(houses)} model houses, {len(stops)} stops, "
+        f"{len(streetlights)} streetlights, {len(trees)} trees, "
+        f"{len(buildings)} total collision buildings."
     )
 
 

@@ -1,0 +1,358 @@
+{
+  "scenarioId": "goheung_2035_ideal_evening",
+  "momentId": "evening",
+  "timeOfDay": "evening",
+  "choiceId": "evening_robot_tidy_and_neighbor",
+  "userQuestion": null,
+  "refusedUnrelatedQuestion": false,
+  "refusalMessage": null,
+  "conditionCode": null,
+  "regionId": "goheung",
+  "year": 2035,
+  "versionMode": "ideal",
+  "executionSource": "saved_gemini_replay",
+  "savedFromLiveGemini": true,
+  "modelUsed": "gemini-helium",
+  "executedAtDate": "2027-01-02",
+  "executedAtIso": "2027-01-02T03:56:10+09:00",
+  "tokenUsage": {
+    "inputTokens": 12868,
+    "outputTokens": 873,
+    "thoughtTokens": 934,
+    "totalTokens": 14675,
+    "turnCount": 3
+  },
+  "fallbackReason": null,
+  "incidentSummary": {
+    "en": "Soft evening light settles over the quiet village lane as the home helper robot readies the porch and I step out to greet my next-door neighbor.",
+    "ko": "고요한 마을 골목에 부드러운 저녁 노을이 내려앉는 동안, 가정용 로봇이 현관을 정돈할 준비를 하고 나는 옆집 이웃에게 인사를 건네러 나섭니다."
+  },
+  "closingMessage": {
+    "en": "With the porch and driveway neatly tidied by the home helper robot, I finish a relaxed evening chat with my neighbor and feel right at home in Goheung.",
+    "ko": "가정용 로봇이 현관과 진입로를 말끔히 정리해 준 덕분에, 이웃과의 편안한 저녁 대화를 마치고 고흥에서의 일상이 한결 정겹게 느껴집니다."
+  },
+  "steps": [
+    {
+      "stepIndex": 1,
+      "kind": "product_action",
+      "actorId": "home_robot",
+      "actorLabel": {
+        "en": "Home Helper Robot",
+        "ko": "가정용 로봇"
+      },
+      "actionId": "open_door",
+      "actionLabel": {
+        "en": "Open the front door and prepare porch items",
+        "ko": "현관문 열기 및 마당 출입 준비"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 0.0,
+      "endSec": 10.6,
+      "durationSeconds": 10.6,
+      "distanceMeters": 4.58,
+      "costKrw": 300,
+      "fromLabel": {
+        "en": "My Home in Goheung (Model)",
+        "ko": "고흥의 내 집 (모형)"
+      },
+      "toLabel": {
+        "en": "Front Porch & Driveway",
+        "ko": "내 집 현관과 진입로"
+      },
+      "path3d": [
+        [
+          -363.14,
+          12.1,
+          439.47
+        ],
+        [
+          -367.34,
+          12.22,
+          441.29
+        ]
+      ],
+      "reason": {
+        "en": "Open the front door and prepare porch items for evening tidying.",
+        "ko": "저녁 정리를 위해 현관문을 열고 현관 물건을 준비합니다."
+      },
+      "messageToResident": {
+        "en": "The home helper robot gently opens the front door and checks the items resting by the porch so everything is easy to tidy.",
+        "ko": "가정용 로봇이 현관문을 부드럽게 열고, 정리하기 편하도록 현관 앞 물건들을 먼저 살핍니다."
+      }
+    },
+    {
+      "stepIndex": 2,
+      "kind": "product_action",
+      "actorId": "home_robot",
+      "actorLabel": {
+        "en": "Home Helper Robot",
+        "ko": "가정용 로봇"
+      },
+      "actionId": "carry_items",
+      "actionLabel": {
+        "en": "Move and tidy boxes, tools, or delivered parcels between porch and driveway",
+        "ko": "마당·진입로의 물건과 도구 옮기고 정리하기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 10.6,
+      "endSec": 45.7,
+      "durationSeconds": 35.1,
+      "distanceMeters": 21.07,
+      "costKrw": 300,
+      "fromLabel": {
+        "en": "My Home in Goheung (Model)",
+        "ko": "고흥의 내 집 (모형)"
+      },
+      "toLabel": {
+        "en": "Front Porch & Driveway",
+        "ko": "내 집 현관과 진입로"
+      },
+      "path3d": [
+        [
+          -367.34,
+          12.22,
+          441.29
+        ],
+        [
+          -372.8,
+          12.38,
+          443.67
+        ],
+        [
+          -367.34,
+          12.22,
+          441.29
+        ],
+        [
+          -363.14,
+          12.1,
+          439.47
+        ],
+        [
+          -367.34,
+          12.22,
+          441.29
+        ]
+      ],
+      "reason": {
+        "en": "Carry and organize porch and driveway items safely within the home zone.",
+        "ko": "집과 진입로 구역 안에서 물건을 안전하게 옮겨 정리합니다."
+      },
+      "messageToResident": {
+        "en": "While I head down the lane, the home helper robot carries and neatly arranges the boxes and tools between the porch and driveway.",
+        "ko": "내가 골목으로 나가는 동안, 가정용 로봇이 현관과 진입로 사이의 상자와 도구들을 옮겨 말끔히 정리합니다."
+      }
+    },
+    {
+      "stepIndex": 3,
+      "kind": "resident_action",
+      "actorId": "resident_person",
+      "actorLabel": {
+        "en": "Me (New Resident)",
+        "ko": "나 (고흥에 온 주민)"
+      },
+      "actionId": "walk_to_meet_neighbor",
+      "actionLabel": {
+        "en": "Walk along our village lane to greet and chat with my next-door neighbor",
+        "ko": "마을 골목길을 걸어가 옆집 이웃과 저녁 인사 나누기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 2.0,
+      "endSec": 60.3,
+      "durationSeconds": 58.3,
+      "distanceMeters": 41.79,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "My Home in Goheung (Model)",
+        "ko": "고흥의 내 집 (모형)"
+      },
+      "toLabel": {
+        "en": "Next-Door Neighbor's House (Model)",
+        "ko": "옆집 이웃의 집 앞 (모형)"
+      },
+      "path3d": [
+        [
+          -367.34,
+          12.22,
+          441.29
+        ],
+        [
+          -378.27,
+          12.53,
+          446.05
+        ],
+        [
+          -375.35,
+          12.52,
+          452.08
+        ],
+        [
+          -368.38,
+          12.57,
+          466.45
+        ],
+        [
+          -371.52,
+          12.55,
+          459.98
+        ]
+      ],
+      "reason": {
+        "en": "Walk to the next-door neighbor's house to build village connection while the robot handles chores.",
+        "ko": "로봇이 집 정리를 돕는 동안 옆집 이웃을 찾아가 마을의 정을 나눕니다."
+      },
+      "messageToResident": {
+        "en": "I stroll along our peaceful village lane in the evening breeze and stop by my next-door neighbor's house to share a warm greeting and catch up.",
+        "ko": "저녁 바람이 부는 평화로운 마을 골목을 따라 걸어, 옆집 이웃집에 들러 따뜻한 인사를 나누며 도란도란 이야기를 나눕니다."
+      }
+    }
+  ],
+  "rejectedAttempts": [],
+  "decisionLog": [
+    {
+      "seq": 1,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "accepted",
+      "toolName": "report_moment_scene",
+      "summary": {
+        "en": "Framed daily moment scene",
+        "ko": "하루 순간 배경 소개 작성"
+      },
+      "detail": "고요한 마을 골목에 부드러운 저녁 노을이 내려앉는 동안, 가정용 로봇이 현관을 정돈할 준비를 하고 나는 옆집 이웃에게 인사를 건네러 나섭니다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 2,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated home_robot.open_door -> feasible=True, 10.6s, 300 KRW",
+        "ko": "예상 시간·비용 조회: 가정용 로봇 · open_door (10.6초, 300원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 3,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated home_robot.carry_items -> feasible=True, 35.1s, 300 KRW",
+        "ko": "예상 시간·비용 조회: 가정용 로봇 · carry_items (35.1초, 300원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 4,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated resident.walk_to_meet_neighbor (58.3s, 0 KRW)",
+        "ko": "예상 조회: 나의 행동 · walk_to_meet_neighbor (58.3초, 0원)"
+      },
+      "detail": "distance=41.79m",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 5,
+      "turn": 2,
+      "commonClockSec": 1.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched home_robot.open_door [0.0s -> 10.6s]",
+        "ko": "가정용 로봇 실행: 현관문 열기 및 마당 출입 준비 [0.0초 → 10.6초]"
+      },
+      "detail": "distance=4.58m, duration=10.6s, cost=300 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 1
+    },
+    {
+      "seq": 6,
+      "turn": 2,
+      "commonClockSec": 2.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched home_robot.carry_items [10.6s -> 45.7s]",
+        "ko": "가정용 로봇 실행: 마당·진입로의 물건과 도구 옮기고 정리하기 [10.6초 → 45.7초]"
+      },
+      "detail": "distance=21.07m, duration=35.1s, cost=300 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 2
+    },
+    {
+      "seq": 7,
+      "turn": 2,
+      "commonClockSec": 3.0,
+      "entryType": "accepted",
+      "toolName": "guide_resident_activity",
+      "summary": {
+        "en": "Resident walked to greet neighbor [2.0s -> 60.3s]",
+        "ko": "나의 이동: 골목길 옆집 이웃 만나기 [2.0초 → 60.3초]"
+      },
+      "detail": "distance=41.79m, duration=58.3s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 3
+    },
+    {
+      "seq": 8,
+      "turn": 3,
+      "commonClockSec": 3.0,
+      "entryType": "accepted",
+      "toolName": "finish_moment",
+      "summary": {
+        "en": "Finished evening moment (60.3s, 600 KRW)",
+        "ko": "저녁 · 집안일과 이웃 마무리 (60.3초, 600원)"
+      },
+      "detail": "가정용 로봇이 현관과 진입로를 말끔히 정리해 준 덕분에, 이웃과의 편안한 저녁 대화를 마치고 고흥에서의 일상이 한결 정겹게 느껴집니다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    }
+  ],
+  "totalElapsedSeconds": 60.3,
+  "totalCostKrw": 600,
+  "carryOverElapsedSeconds": 595.1,
+  "carryOverCostKrw": 5739,
+  "cumulativeElapsedSeconds": 655.4,
+  "cumulativeCostKrw": 6339,
+  "handoverDurationSeconds": 0.0,
+  "onCallPreNotified": false,
+  "qaSummary": {
+    "allPassed": true,
+    "capabilitiesValid": true,
+    "trajectoriesValid": true,
+    "housesOffRoadsValid": true,
+    "commonClockValid": true,
+    "noMedicalDiagnosisValid": true,
+    "nonEssentialNoDelayValid": true,
+    "connected119BeforeMoveValid": true,
+    "conditionRulesValid": true,
+    "handoverSpeedupValid": true,
+    "residentNoOutdoorWaitValid": true,
+    "worldProductsValid": true,
+    "farmlandBoundsValid": true,
+    "violations": []
+  }
+}

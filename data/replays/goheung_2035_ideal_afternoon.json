@@ -1,0 +1,1067 @@
+{
+  "scenarioId": "goheung_2035_ideal_afternoon",
+  "momentId": "afternoon",
+  "timeOfDay": "afternoon",
+  "choiceId": "afternoon_car_market_and_drone",
+  "userQuestion": null,
+  "refusedUnrelatedQuestion": false,
+  "refusalMessage": null,
+  "conditionCode": null,
+  "regionId": "goheung",
+  "year": 2035,
+  "versionMode": "ideal",
+  "executionSource": "saved_gemini_replay",
+  "savedFromLiveGemini": true,
+  "modelUsed": "gemini-helium",
+  "executedAtDate": "2027-01-02",
+  "executedAtIso": "2027-01-02T03:59:47+09:00",
+  "tokenUsage": {
+    "inputTokens": 19266,
+    "outputTokens": 1314,
+    "thoughtTokens": 1326,
+    "totalTokens": 21906,
+    "turnCount": 4
+  },
+  "fallbackReason": null,
+  "incidentSummary": {
+    "en": "Under the warm afternoon light, I prepare for an unhurried trip to Goheung Traditional Market while small daily essentials are sent straight to my home.",
+    "ko": "따뜻한 오후 햇살 아래, 집으로 작은 생필품이 오는 동안 나는 고흥전통시장으로 향할 여유로운 외출을 준비합니다."
+  },
+  "closingMessage": {
+    "en": "The afternoon feels unhurried and full: the autonomous car gave me an easy ride to greet neighbors at the market, and the drone quietly brought daily supplies to my driveway while I was out. Here in Goheung, technology handles the errands so I have more time for real village life.",
+    "ko": "여유롭고 따뜻한 오후가 마무리됩니다. 무인차 덕분에 편하게 시장에 다녀와 이웃들과 인사를 나누었고, 외출한 사이 드론이 작은 생필품을 마당 진입로에 조용히 전해주었습니다. 고흥에서는 기술이 번거로운 일을 덜어준 덕분에 마을의 일상을 더 온전히 누릴 수 있습니다."
+  },
+  "steps": [
+    {
+      "stepIndex": 1,
+      "kind": "product_action",
+      "actorId": "autonomous_car",
+      "actorLabel": {
+        "en": "Autonomous Vehicle",
+        "ko": "무인차"
+      },
+      "actionId": "pickup_at_home",
+      "actionLabel": {
+        "en": "Come to the front of my house along town roads when called",
+        "ko": "부르면 도로를 따라 집 앞으로 오기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 0.0,
+      "endSec": 95.7,
+      "durationSeconds": 95.7,
+      "distanceMeters": 876.91,
+      "costKrw": 1419,
+      "fromLabel": {
+        "en": "Goheung Bus Terminal",
+        "ko": "고흥공용정류장 (버스터미널)"
+      },
+      "toLabel": {
+        "en": "Front of My Driveway",
+        "ko": "내 집 진입로 앞"
+      },
+      "path3d": [
+        [
+          -6.99,
+          9.94,
+          26.18
+        ],
+        [
+          33.69,
+          10.27,
+          26.67
+        ],
+        [
+          33.69,
+          10.19,
+          32.64
+        ],
+        [
+          33.66,
+          10.12,
+          37.18
+        ],
+        [
+          33.61,
+          9.99,
+          46.53
+        ],
+        [
+          33.55,
+          9.98,
+          56.59
+        ],
+        [
+          33.47,
+          10.0,
+          60.23
+        ],
+        [
+          33.17,
+          10.09,
+          75.8
+        ],
+        [
+          32.31,
+          10.72,
+          120.18
+        ],
+        [
+          31.99,
+          11.14,
+          136.73
+        ],
+        [
+          30.84,
+          13.17,
+          195.96
+        ],
+        [
+          30.02,
+          14.96,
+          238.53
+        ],
+        [
+          11.89,
+          14.38,
+          256.19
+        ],
+        [
+          1.11,
+          14.12,
+          267.92
+        ],
+        [
+          -11.34,
+          14.06,
+          281.14
+        ],
+        [
+          -32.09,
+          12.35,
+          271.39
+        ],
+        [
+          -77.04,
+          10.49,
+          270.72
+        ],
+        [
+          -214.63,
+          9.3,
+          268.67
+        ],
+        [
+          -248.34,
+          9.19,
+          268.15
+        ],
+        [
+          -251.3,
+          9.2,
+          268.11
+        ],
+        [
+          -289.02,
+          9.44,
+          267.92
+        ],
+        [
+          -294.12,
+          9.47,
+          267.89
+        ],
+        [
+          -307.68,
+          9.77,
+          267.82
+        ],
+        [
+          -307.0,
+          9.95,
+          311.66
+        ],
+        [
+          -307.6,
+          9.98,
+          314.03
+        ],
+        [
+          -309.67,
+          10.05,
+          316.1
+        ],
+        [
+          -310.8,
+          10.08,
+          316.69
+        ],
+        [
+          -396.11,
+          13.16,
+          318.3
+        ],
+        [
+          -396.55,
+          12.43,
+          355.31
+        ],
+        [
+          -396.93,
+          12.47,
+          362.63
+        ],
+        [
+          -396.38,
+          12.53,
+          379.25
+        ],
+        [
+          -394.67,
+          12.55,
+          393.47
+        ],
+        [
+          -391.8,
+          12.56,
+          407.82
+        ],
+        [
+          -390.76,
+          12.58,
+          412.97
+        ],
+        [
+          -385.93,
+          12.57,
+          428.42
+        ],
+        [
+          -378.27,
+          12.53,
+          446.05
+        ]
+      ],
+      "reason": {
+        "en": "Call the autonomous car along town roads to pick me up at home.",
+        "ko": "마을 도로를 따라 무인차를 집 앞으로 호출합니다."
+      },
+      "messageToResident": {
+        "en": "I watch the quiet autonomous car glide along our village lane and stop gently right outside my front gate.",
+        "ko": "조용한 무인차가 마을 길을 따라 미끄러지듯 다가와 우리 집 대문 앞에 부드럽게 멈추는 모습을 봅니다."
+      }
+    },
+    {
+      "stepIndex": 2,
+      "kind": "product_action",
+      "actorId": "delivery_drone",
+      "actorLabel": {
+        "en": "Delivery Drone",
+        "ko": "드론"
+      },
+      "actionId": "deliver_daily_parcel",
+      "actionLabel": {
+        "en": "Deliver small daily goods, seeds, or medicine by air to my yard",
+        "ko": "작은 생필품·모종·약품을 집 앞 진입로로 배송"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 1.0,
+      "endSec": 194.1,
+      "durationSeconds": 193.1,
+      "distanceMeters": 2672.19,
+      "costKrw": 1181,
+      "fromLabel": {
+        "en": "Goheung Drone Hub",
+        "ko": "고흥 드론 배송 거점"
+      },
+      "toLabel": {
+        "en": "My Driveway Drop Spot",
+        "ko": "내 집 앞 진입로"
+      },
+      "path3d": [
+        [
+          1224.75,
+          31.54,
+          -1532.51
+        ],
+        [
+          1224.75,
+          88.28,
+          -1532.51
+        ],
+        [
+          -372.8,
+          88.28,
+          443.67
+        ],
+        [
+          -372.8,
+          13.98,
+          443.67
+        ]
+      ],
+      "reason": {
+        "en": "Deliver a small parcel of daily supplies by air while I head out to the market.",
+        "ko": "시장에 다녀오는 동안 작은 생필품 꾸러미를 하늘길로 받아 둡니다."
+      },
+      "messageToResident": {
+        "en": "Overhead, a delivery drone clears the rooftops and gently lowers a small parcel of daily supplies onto my driveway.",
+        "ko": "하늘 위에서 드론이 지붕들을 피해 날아와 작은 생필품 꾸러미를 마당 진입로에 살포시 내려놓습니다."
+      }
+    },
+    {
+      "stepIndex": 3,
+      "kind": "product_action",
+      "actorId": "autonomous_car",
+      "actorLabel": {
+        "en": "Autonomous Vehicle",
+        "ko": "무인차"
+      },
+      "actionId": "visit_market",
+      "actionLabel": {
+        "en": "Drive along town roads to Goheung Traditional Market and return home",
+        "ko": "도로를 따라 고흥전통시장에 다녀오기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 95.7,
+      "endSec": 347.2,
+      "durationSeconds": 251.5,
+      "distanceMeters": 2265.04,
+      "costKrw": 1766,
+      "fromLabel": {
+        "en": "Front of My Driveway",
+        "ko": "내 집 진입로 앞"
+      },
+      "toLabel": {
+        "en": "Goheung Traditional Market & Return Home",
+        "ko": "고흥전통시장 장보기 왕복"
+      },
+      "path3d": [
+        [
+          -378.27,
+          12.53,
+          446.05
+        ],
+        [
+          -385.93,
+          12.57,
+          428.42
+        ],
+        [
+          -390.76,
+          12.58,
+          412.97
+        ],
+        [
+          -391.8,
+          12.56,
+          407.82
+        ],
+        [
+          -394.67,
+          12.55,
+          393.47
+        ],
+        [
+          -396.38,
+          12.53,
+          379.25
+        ],
+        [
+          -396.93,
+          12.47,
+          362.63
+        ],
+        [
+          -396.55,
+          12.43,
+          355.31
+        ],
+        [
+          -396.11,
+          13.16,
+          318.3
+        ],
+        [
+          -310.8,
+          10.08,
+          316.69
+        ],
+        [
+          -309.67,
+          10.05,
+          316.1
+        ],
+        [
+          -307.6,
+          9.98,
+          314.03
+        ],
+        [
+          -307.0,
+          9.95,
+          311.66
+        ],
+        [
+          -307.68,
+          9.77,
+          267.82
+        ],
+        [
+          -294.12,
+          9.47,
+          267.89
+        ],
+        [
+          -289.02,
+          9.44,
+          267.92
+        ],
+        [
+          -251.3,
+          9.2,
+          268.11
+        ],
+        [
+          -248.34,
+          9.19,
+          268.15
+        ],
+        [
+          -214.63,
+          9.3,
+          268.67
+        ],
+        [
+          -77.04,
+          10.49,
+          270.72
+        ],
+        [
+          -32.09,
+          12.35,
+          271.39
+        ],
+        [
+          -11.34,
+          14.06,
+          281.14
+        ],
+        [
+          1.11,
+          14.12,
+          267.92
+        ],
+        [
+          11.89,
+          14.38,
+          256.19
+        ],
+        [
+          30.02,
+          14.96,
+          238.53
+        ],
+        [
+          39.59,
+          15.21,
+          229.37
+        ],
+        [
+          51.44,
+          15.49,
+          218.13
+        ],
+        [
+          65.36,
+          16.48,
+          206.14
+        ],
+        [
+          90.5,
+          16.69,
+          180.86
+        ],
+        [
+          106.69,
+          16.28,
+          163.98
+        ],
+        [
+          127.71,
+          16.08,
+          141.87
+        ],
+        [
+          149.62,
+          15.88,
+          118.76
+        ],
+        [
+          159.83,
+          16.4,
+          108.0
+        ],
+        [
+          187.96,
+          16.35,
+          75.7
+        ],
+        [
+          231.91,
+          16.8,
+          31.23
+        ],
+        [
+          243.46,
+          16.27,
+          19.62
+        ],
+        [
+          255.69,
+          14.76,
+          6.09
+        ],
+        [
+          274.14,
+          13.06,
+          -15.1
+        ],
+        [
+          296.09,
+          10.67,
+          -42.07
+        ],
+        [
+          327.15,
+          9.24,
+          -76.23
+        ],
+        [
+          343.81,
+          9.37,
+          -73.05
+        ],
+        [
+          400.82,
+          8.85,
+          -62.2
+        ],
+        [
+          343.81,
+          9.37,
+          -73.05
+        ],
+        [
+          327.15,
+          9.24,
+          -76.23
+        ],
+        [
+          296.09,
+          10.67,
+          -42.07
+        ],
+        [
+          274.14,
+          13.06,
+          -15.1
+        ],
+        [
+          255.69,
+          14.76,
+          6.09
+        ],
+        [
+          243.46,
+          16.27,
+          19.62
+        ],
+        [
+          231.91,
+          16.8,
+          31.23
+        ],
+        [
+          187.96,
+          16.35,
+          75.7
+        ],
+        [
+          159.83,
+          16.4,
+          108.0
+        ],
+        [
+          149.62,
+          15.88,
+          118.76
+        ],
+        [
+          127.71,
+          16.08,
+          141.87
+        ],
+        [
+          106.69,
+          16.28,
+          163.98
+        ],
+        [
+          90.5,
+          16.69,
+          180.86
+        ],
+        [
+          65.36,
+          16.48,
+          206.14
+        ],
+        [
+          51.44,
+          15.49,
+          218.13
+        ],
+        [
+          39.59,
+          15.21,
+          229.37
+        ],
+        [
+          30.02,
+          14.96,
+          238.53
+        ],
+        [
+          11.89,
+          14.38,
+          256.19
+        ],
+        [
+          1.11,
+          14.12,
+          267.92
+        ],
+        [
+          -11.34,
+          14.06,
+          281.14
+        ],
+        [
+          -32.09,
+          12.35,
+          271.39
+        ],
+        [
+          -77.04,
+          10.49,
+          270.72
+        ],
+        [
+          -214.63,
+          9.3,
+          268.67
+        ],
+        [
+          -248.34,
+          9.19,
+          268.15
+        ],
+        [
+          -251.3,
+          9.2,
+          268.11
+        ],
+        [
+          -289.02,
+          9.44,
+          267.92
+        ],
+        [
+          -294.12,
+          9.47,
+          267.89
+        ],
+        [
+          -307.68,
+          9.77,
+          267.82
+        ],
+        [
+          -307.0,
+          9.95,
+          311.66
+        ],
+        [
+          -307.6,
+          9.98,
+          314.03
+        ],
+        [
+          -309.67,
+          10.05,
+          316.1
+        ],
+        [
+          -310.8,
+          10.08,
+          316.69
+        ],
+        [
+          -396.11,
+          13.16,
+          318.3
+        ],
+        [
+          -396.55,
+          12.43,
+          355.31
+        ],
+        [
+          -396.93,
+          12.47,
+          362.63
+        ],
+        [
+          -396.38,
+          12.53,
+          379.25
+        ],
+        [
+          -394.67,
+          12.55,
+          393.47
+        ],
+        [
+          -391.8,
+          12.56,
+          407.82
+        ],
+        [
+          -390.76,
+          12.58,
+          412.97
+        ],
+        [
+          -385.93,
+          12.57,
+          428.42
+        ],
+        [
+          -378.27,
+          12.53,
+          446.05
+        ]
+      ],
+      "reason": {
+        "en": "Travel along town roads to Goheung Traditional Market and back home.",
+        "ko": "마을 도로를 따라 고흥전통시장에 다녀옵니다."
+      },
+      "messageToResident": {
+        "en": "I settle into the seat as the autonomous car follows the winding town roads to Goheung Traditional Market and brings me safely back home afterward.",
+        "ko": "자리에 편안히 앉아 무인차가 마을 도로를 따라 고흥전통시장까지 데려다주고 다시 집으로 돌아올 여정을 시작합니다."
+      }
+    },
+    {
+      "stepIndex": 4,
+      "kind": "resident_action",
+      "actorId": "resident_person",
+      "actorLabel": {
+        "en": "Me (New Resident)",
+        "ko": "나 (고흥에 온 주민)"
+      },
+      "actionId": "shop_at_traditional_market",
+      "actionLabel": {
+        "en": "Step out at Goheung Traditional Market, pick fresh local produce, and board the shuttle home",
+        "ko": "고흥전통시장에서 내려 신선한 장거리를 고르고 무인차에 오르기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 209.0,
+      "endSec": 233.0,
+      "durationSeconds": 24.0,
+      "distanceMeters": 12.46,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "Goheung Traditional Market",
+        "ko": "고흥전통시장"
+      },
+      "toLabel": {
+        "en": "Goheung Traditional Market",
+        "ko": "고흥전통시장"
+      },
+      "path3d": [
+        [
+          400.82,
+          8.85,
+          -62.2
+        ],
+        [
+          406.99,
+          8.76,
+          -61.36
+        ],
+        [
+          400.82,
+          8.85,
+          -62.2
+        ]
+      ],
+      "reason": {
+        "en": "Browse stalls and enjoy the human warmth of Goheung Traditional Market.",
+        "ko": "고흥전통시장에서 장을 보며 이웃의 온기를 느낍니다."
+      },
+      "messageToResident": {
+        "en": "At the lively market stalls, I greet local vendors, pick out fresh seasonal produce, and enjoy unhurried conversations with neighbors.",
+        "ko": "활기찬 시장 좌판 앞에서 상인들과 인사를 나누고, 제철 먹거리를 고르며 이웃들과 정겨운 대화를 나눕니다."
+      }
+    },
+    {
+      "stepIndex": 5,
+      "kind": "resident_action",
+      "actorId": "resident_person",
+      "actorLabel": {
+        "en": "Me (New Resident)",
+        "ko": "나 (고흥에 온 주민)"
+      },
+      "actionId": "check_driveway_parcel",
+      "actionLabel": {
+        "en": "Step out to my driveway and pick up the drone-delivered parcel",
+        "ko": "마당 앞 진입로에 나가 드론이 내려놓은 생필품 상자 확인하기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 347.2,
+      "endSec": 363.1,
+      "durationSeconds": 15.9,
+      "distanceMeters": 11.92,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "My Home in Goheung (Model)",
+        "ko": "고흥의 내 집 (모형)"
+      },
+      "toLabel": {
+        "en": "My Driveway Drop Spot",
+        "ko": "내 집 앞 진입로"
+      },
+      "path3d": [
+        [
+          -367.34,
+          12.22,
+          441.29
+        ],
+        [
+          -372.8,
+          12.38,
+          443.67
+        ],
+        [
+          -367.34,
+          12.22,
+          441.29
+        ]
+      ],
+      "reason": {
+        "en": "Collect the small parcel delivered to my driveway after returning from the market.",
+        "ko": "시장에서 돌아온 뒤 진입로에 도착한 작은 꾸러미를 확인하고 챙깁니다."
+      },
+      "messageToResident": {
+        "en": "Back home with my market basket, I step onto the driveway and pick up the neat parcel left by the drone.",
+        "ko": "장바구니를 들고 집에 돌아와 진입로에 놓인 깔끔한 드론 꾸러미를 직접 챙겨 듭니다."
+      }
+    }
+  ],
+  "rejectedAttempts": [],
+  "decisionLog": [
+    {
+      "seq": 1,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "accepted",
+      "toolName": "report_moment_scene",
+      "summary": {
+        "en": "Framed daily moment scene",
+        "ko": "하루 순간 배경 소개 작성"
+      },
+      "detail": "따뜻한 오후 햇살 아래, 집으로 작은 생필품이 오는 동안 나는 고흥전통시장으로 향할 여유로운 외출을 준비합니다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 2,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated autonomous_car.pickup_at_home -> feasible=True, 95.7s, 1419 KRW",
+        "ko": "예상 시간·비용 조회: 무인차 · pickup_at_home (95.7초, 1419원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 3,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated autonomous_car.visit_market -> feasible=True, 347.2s, 1985 KRW",
+        "ko": "예상 시간·비용 조회: 무인차 · visit_market (347.2초, 1985원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 4,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated delivery_drone.deliver_daily_parcel -> feasible=True, 193.5s, 1182 KRW",
+        "ko": "예상 시간·비용 조회: 드론 · deliver_daily_parcel (193.5초, 1182원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 5,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated resident.shop_at_traditional_market (24.0s, 0 KRW)",
+        "ko": "예상 조회: 나의 행동 · shop_at_traditional_market (24.0초, 0원)"
+      },
+      "detail": "distance=12.46m",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 6,
+      "turn": 2,
+      "commonClockSec": 1.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched autonomous_car.pickup_at_home [0.0s -> 95.7s]",
+        "ko": "무인차 실행: 부르면 도로를 따라 집 앞으로 오기 [0.0초 → 95.7초]"
+      },
+      "detail": "distance=876.91m, duration=95.7s, cost=1419 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 1
+    },
+    {
+      "seq": 7,
+      "turn": 2,
+      "commonClockSec": 2.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched delivery_drone.deliver_daily_parcel [1.0s -> 194.1s]",
+        "ko": "드론 실행: 작은 생필품·모종·약품을 집 앞 진입로로 배송 [1.0초 → 194.1초]"
+      },
+      "detail": "distance=2672.19m, duration=193.1s, cost=1181 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 2
+    },
+    {
+      "seq": 8,
+      "turn": 3,
+      "commonClockSec": 3.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched autonomous_car.visit_market [95.7s -> 347.2s]",
+        "ko": "무인차 실행: 도로를 따라 고흥전통시장에 다녀오기 [95.7초 → 347.2초]"
+      },
+      "detail": "distance=2265.04m, duration=251.5s, cost=1766 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 3
+    },
+    {
+      "seq": 9,
+      "turn": 3,
+      "commonClockSec": 4.0,
+      "entryType": "accepted",
+      "toolName": "guide_resident_activity",
+      "summary": {
+        "en": "Resident shopped at Goheung Traditional Market [209.0s -> 233.0s]",
+        "ko": "나의 장보기: 고흥전통시장 방문 [209.0초 → 233.0초]"
+      },
+      "detail": "distance=12.46m, duration=24.0s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 4
+    },
+    {
+      "seq": 10,
+      "turn": 3,
+      "commonClockSec": 5.0,
+      "entryType": "accepted",
+      "toolName": "guide_resident_activity",
+      "summary": {
+        "en": "Resident checked drone parcel [347.2s -> 363.1s]",
+        "ko": "나의 이동: 마당 드론 배송품 수령 [347.2초 → 363.1초]"
+      },
+      "detail": "distance=11.92m, duration=15.9s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 5
+    },
+    {
+      "seq": 11,
+      "turn": 4,
+      "commonClockSec": 5.0,
+      "entryType": "accepted",
+      "toolName": "finish_moment",
+      "summary": {
+        "en": "Finished afternoon moment (363.1s, 4366 KRW)",
+        "ko": "낮 · 이동과 장보기 마무리 (363.1초, 4366원)"
+      },
+      "detail": "여유롭고 따뜻한 오후가 마무리됩니다. 무인차 덕분에 편하게 시장에 다녀와 이웃들과 인사를 나누었고, 외출한 사이 드론이 작은 생필품을 마당 진입로에 조용히 전해주었습니다. 고흥에서는 기술이 번거로운 일을 덜어준 덕분에 마을의 일상을 더 온전히 누릴 수 있습니다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    }
+  ],
+  "totalElapsedSeconds": 363.1,
+  "totalCostKrw": 4366,
+  "carryOverElapsedSeconds": 232.0,
+  "carryOverCostKrw": 1373,
+  "cumulativeElapsedSeconds": 595.1,
+  "cumulativeCostKrw": 5739,
+  "handoverDurationSeconds": 0.0,
+  "onCallPreNotified": false,
+  "qaSummary": {
+    "allPassed": true,
+    "capabilitiesValid": true,
+    "trajectoriesValid": true,
+    "housesOffRoadsValid": true,
+    "commonClockValid": true,
+    "noMedicalDiagnosisValid": true,
+    "nonEssentialNoDelayValid": true,
+    "connected119BeforeMoveValid": true,
+    "conditionRulesValid": true,
+    "handoverSpeedupValid": true,
+    "residentNoOutdoorWaitValid": true,
+    "worldProductsValid": true,
+    "farmlandBoundsValid": true,
+    "violations": []
+  }
+}

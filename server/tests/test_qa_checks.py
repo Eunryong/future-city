@@ -14,21 +14,33 @@ from app.collision import (
     check_houses_off_roads,
     validate_car_path,
     validate_drone_path,
+    validate_farm_machine_path,
     validate_home_robot_path,
 )
 from app.config import ROOT_DIR, Settings
 from app.data_loader import (
-    load_product_catalog,
     load_products_for_year,
     load_region_map,
     load_region_terrain,
     load_saved_replay_if_exists,
     load_scenario,
+    load_world_data,
 )
-from app.gemini_agent import build_system_instruction, run_live_gemini_judgment
+from app.gemini_agent import (
+    build_day_moment_system_instruction,
+    build_system_instruction,
+    run_live_day_moment_judgment,
+    run_live_gemini_judgment,
+)
 from app.main import app
 from app.schemas import BuildingBox
-from app.simulator import SimulationSession, evaluate_simulation_qa
+from app.simulator import (
+    DayMomentSession,
+    SimulationSession,
+    evaluate_moment_qa,
+    evaluate_simulation_qa,
+    verify_day_continuity,
+)
 
 
 def _fixtures(scenario_id: str = "goheung_2035_ideal_night_a"):
@@ -170,10 +182,25 @@ def test_map_privacy_security_marts_hospital_and_ambulance_origin_rules():
 
 
 def test_product_catalog_fact_plan_assumption_distinction():
-    """Verify Fact / Plan / Assumption distinction, Gwangju 2028 plan vs Goheung assumption, and lift_person prohibition."""
-    catalog = load_product_catalog()
-    by_id = {p.id: p for p in catalog.products}
-    assert set(by_id.keys()) == {"health_watch", "home_robot", "delivery_drone", "autonomous_car"}
+    """Verify unified 2035-ideal.json world data, temporary human-authored marker, autonomous_tractor, and Fact/Plan/Assumption distinction."""
+    assert not (ROOT_DIR / "data" / "products" / "catalog.json").exists()
+    world = load_world_data("goheung", 2035, "ideal")
+    assert world.worldDataStatus == "human_temporary"
+    assert "임시값" in world.worldDataBadge.ko
+
+    by_id = {p.id: p for p in world.products}
+    assert set(by_id.keys()) == {
+        "autonomous_tractor",
+        "autonomous_car",
+        "delivery_drone",
+        "home_robot",
+        "health_watch",
+    }
+
+    tractor = by_id["autonomous_tractor"]
+    assert {c.actionId for c in tractor.canDo} == {"till_field", "report_field_status"}
+    assert "transport_person" in {c.code for c in tractor.cannotDo}
+    assert tractor.movementDomain == "farmland_only"
 
     car = by_id["autonomous_car"]
     assert car.availability.availableFromYear == 2028
@@ -189,6 +216,7 @@ def test_product_catalog_fact_plan_assumption_distinction():
     assert "autonomous_car" not in products_2027
     products_2035 = {p.id for p in load_products_for_year(2035)}
     assert "autonomous_car" in products_2035
+    assert "autonomous_tractor" in products_2035
 
 
 def test_auto_check_non_essential_action_delaying_departure_fails():
@@ -920,6 +948,7 @@ def test_page_load_endpoints_never_call_gemini(monkeypatch: pytest.MonkeyPatch):
         raise AssertionError("Gemini was called during a read/page-open endpoint!")
 
     monkeypatch.setattr(main_module, "run_live_gemini_judgment", _forbidden_gemini_call)
+    monkeypatch.setattr(main_module, "run_live_day_moment_judgment", _forbidden_gemini_call)
     client = TestClient(app)
 
     assert client.get("/api/health").status_code == 200
@@ -928,6 +957,7 @@ def test_page_load_endpoints_never_call_gemini(monkeypatch: pytest.MonkeyPatch):
         assert r.status_code == 200
         body = r.json()
         assert body["scenario"]["scenarioId"] == sid
+        assert body["world"]["worldId"] == "goheung_2035_ideal"
         assert len(body["availableScenarios"]) == 3
 
     assert gemini_called is False
@@ -936,7 +966,14 @@ def test_page_load_endpoints_never_call_gemini(monkeypatch: pytest.MonkeyPatch):
 def test_saved_gemini_replays_when_present_are_authentic_and_pass_qa():
     """[4.4]: Any saved replay on disk must come from a real live Gemini run with model + date and pass all QA."""
     date_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
-    for sid in ("goheung_2035_ideal_night_a", "goheung_2035_ideal_night_b", "goheung_2035_ideal_night_c"):
+    for sid in (
+        "goheung_2035_ideal_morning",
+        "goheung_2035_ideal_afternoon",
+        "goheung_2035_ideal_evening",
+        "goheung_2035_ideal_night_a",
+        "goheung_2035_ideal_night_b",
+        "goheung_2035_ideal_night_c",
+    ):
         replay = load_saved_replay_if_exists(sid)
         if replay is None:
             continue
@@ -946,3 +983,456 @@ def test_saved_gemini_replays_when_present_are_authentic_and_pass_qa():
         assert replay.executedAtDate is not None and date_re.match(replay.executedAtDate)
         assert replay.tokenUsage.totalTokens > 0
         assert replay.qaSummary.allPassed is True
+
+
+def test_blender_glb_assets_300_houses_farmland_bounds_world_allowlist_and_day_continuity():
+    """Verify Step-7 requirements:
+    - All 18 Blender GLB assets exist and are < 1 MB each.
+    - ~300 model houses sit off roads and are all registered in map.buildings for collision checks.
+    - Autonomous farm machine fails QA if leaving farmland polygon.
+    - Products absent from 2035-ideal.json fail QA.
+    - Four moments' elapsed time and cost carry over continuously (fail if broken).
+    - Mocked Morning judgment & off-topic polite refusal work cleanly.
+    """
+    expected_glbs = [
+        "house_01.glb",
+        "house_02.glb",
+        "house_03.glb",
+        "house_04.glb",
+        "tree_01.glb",
+        "tree_02.glb",
+        "streetlight.glb",
+        "hospital.glb",
+        "school.glb",
+        "terminal.glb",
+        "market.glb",
+        "stop.glb",
+        "autonomous_car.glb",
+        "ambulance.glb",
+        "home_robot.glb",
+        "drone.glb",
+        "farm_machine.glb",
+        "person.glb",
+    ]
+    models_dir = ROOT_DIR / "public" / "models"
+    for fname in expected_glbs:
+        fpath = models_dir / fname
+        assert fpath.exists(), f"Missing GLB asset: {fname}"
+        assert fpath.stat().st_size < 1_000_000, f"{fname} exceeds 1 MB limit!"
+
+    world = load_world_data("goheung", 2035, "ideal")
+    map_data = load_region_map("goheung")
+    assert len(map_data.houses) >= 280
+    model_bldgs = [b for b in map_data.buildings if b.isModelHouse]
+    assert len(model_bldgs) == len(map_data.houses)
+    assert check_houses_off_roads(map_data) == []
+
+    # Verify model houses do not overlap each other or any existing OSM building
+    for i, mb in enumerate(model_bldgs):
+        for other in map_data.buildings:
+            if mb.id == other.id:
+                continue
+            overlap_x = (mb.minX < other.maxX - 0.05) and (mb.maxX > other.minX + 0.05)
+            overlap_z = (mb.minZ < other.maxZ - 0.05) and (mb.maxZ > other.minZ + 0.05)
+            assert not (overlap_x and overlap_z), f"Model house {mb.id} overlaps building {other.id}!"
+    assert len(map_data.farmlands) >= 1
+    assert map_data.farmlands[0].source == "osm"
+
+    morning_cfg = next(m for m in world.moments if m.momentId == "morning")
+    assert "Step 1" not in build_day_moment_system_instruction(world, morning_cfg, map_data)
+
+    # 1. Valid Morning session: tractor stays strictly inside farmland + resident walks to inspect
+    sess = DayMomentSession(world=world, moment=morning_cfg, map_data=map_data)
+    # Attempt to send tractor outside farmland -> REJECTED
+    rej_road = sess.handle_dispatch_product(
+        1,
+        {
+            "product_id": "autonomous_tractor",
+            "action_id": "till_field",
+            "destination_id": "poi_goheung_traditional_market",
+            "reason_en": "Try driving tractor to market",
+            "reason_ko": "시장으로 농기계 이동 시도",
+            "message_to_resident_en": "Driving",
+            "message_to_resident_ko": "이동 시도",
+        },
+    )
+    assert rej_road["accepted"] is False
+
+    # Attempt transport_person with tractor -> REJECTED
+    rej_person = sess.handle_dispatch_product(
+        1,
+        {
+            "product_id": "autonomous_tractor",
+            "action_id": "transport_person",
+            "destination_id": "farmland_goheung_01",
+            "reason_en": "Try carrying resident",
+            "reason_ko": "사람 이송 시도",
+            "message_to_resident_en": "Riding",
+            "message_to_resident_ko": "탑승 시도",
+        },
+    )
+    assert rej_person["accepted"] is False
+
+    assert sess.handle_dispatch_product(
+        2,
+        {
+            "product_id": "autonomous_tractor",
+            "action_id": "till_field",
+            "destination_id": "farmland_goheung_01",
+            "reason_en": "Till morning furrows inside field",
+            "reason_ko": "밭 안에서 이랑 갈기",
+            "message_to_resident_en": "The autonomous farm machine begins tilling neat furrows.",
+            "message_to_resident_ko": "자율 농기계가 밭 안에서 고르게 이랑을 갈기 시작합니다.",
+        },
+    )["accepted"]
+    assert sess.handle_guide_resident(
+        2,
+        {
+            "activity_id": "walk_to_inspect_field",
+            "destination_id": "farmland_goheung_01",
+            "reason_en": "Walk to field border",
+            "reason_ko": "밭가로 이동해 확인",
+            "message_to_resident_en": "You walk out from your porch to inspect the soil.",
+            "message_to_resident_ko": "마당을 나서 밭가로 걸어가 흙 상태를 살핍니다.",
+        },
+    )["accepted"]
+    assert sess.handle_dispatch_product(
+        3,
+        {
+            "product_id": "autonomous_tractor",
+            "action_id": "report_field_status",
+            "destination_id": "farmland_goheung_01",
+            "reason_en": "Send soil moisture status",
+            "reason_ko": "토양 수분 및 작업 상태 알림",
+            "message_to_resident_en": "Soil moisture is balanced and furrows are ready.",
+            "message_to_resident_ko": "토양 수분이 알맞고 이랑 정리가 끝났다고 알려 줍니다.",
+        },
+    )["accepted"]
+    assert sess.handle_finish_moment(
+        4,
+        {
+            "closing_message_en": "Morning field work is complete.",
+            "closing_message_ko": "첫날 아침 밭일이 기분 좋게 마무리되었습니다.",
+        },
+    )["accepted"]
+    morning_resp = sess.build_response(
+        execution_source="live_gemini",
+        saved_from_live_gemini=True,
+        model_used="gemini-helium",
+        executed_at_date="2027-01-02",
+    )
+    assert morning_resp.qaSummary.allPassed is True
+    tractor_step = next(s for s in morning_resp.steps if s.actorId == "autonomous_tractor" and s.actionId == "till_field")
+    assert validate_farm_machine_path(tractor_step.path3d, map_data.farmlands) == []
+
+    # 2. Negative QA Check: Tractor leaving farmland MUST fail!
+    escaped_steps = copy.deepcopy(morning_resp.steps)
+    escaped_tractor = next(s for s in escaped_steps if s.actorId == "autonomous_tractor" and s.actionId == "till_field")
+    escaped_tractor.path3d.append([-390.0, 12.0, 445.0])  # outside farmland onto town road!
+    qa_escaped = evaluate_moment_qa(
+        steps=escaped_steps,
+        incident_summary=morning_resp.incidentSummary,
+        closing_message=morning_resp.closingMessage,
+        total_elapsed_seconds=morning_resp.totalElapsedSeconds,
+        total_cost_krw=morning_resp.totalCostKrw,
+        world=world,
+        map_data=map_data,
+    )
+    assert qa_escaped.farmlandBoundsValid is False
+    assert qa_escaped.allPassed is False
+
+    # 3. Negative QA Check: Product NOT in 2035-ideal.json MUST fail!
+    unlisted_steps = copy.deepcopy(morning_resp.steps)
+    unlisted_steps[0].actorId = "flying_taxi_2045"
+    qa_unlisted = evaluate_moment_qa(
+        steps=unlisted_steps,
+        incident_summary=morning_resp.incidentSummary,
+        closing_message=morning_resp.closingMessage,
+        total_elapsed_seconds=morning_resp.totalElapsedSeconds,
+        total_cost_krw=morning_resp.totalCostKrw,
+        world=world,
+        map_data=map_data,
+    )
+    assert qa_unlisted.worldProductsValid is False
+    assert qa_unlisted.allPassed is False
+
+    # 4. Automated Check: 4-moment cumulative time & money continuity
+    m1 = morning_resp
+    m2 = copy.deepcopy(m1).model_copy(
+        update={
+            "momentId": "afternoon",
+            "carryOverElapsedSeconds": m1.cumulativeElapsedSeconds,
+            "carryOverCostKrw": m1.cumulativeCostKrw,
+            "totalElapsedSeconds": 310.0,
+            "totalCostKrw": 1800,
+            "cumulativeElapsedSeconds": round(m1.cumulativeElapsedSeconds + 310.0, 1),
+            "cumulativeCostKrw": m1.cumulativeCostKrw + 1800,
+        }
+    )
+    m3 = copy.deepcopy(m1).model_copy(
+        update={
+            "momentId": "evening",
+            "carryOverElapsedSeconds": m2.cumulativeElapsedSeconds,
+            "carryOverCostKrw": m2.cumulativeCostKrw,
+            "totalElapsedSeconds": 120.0,
+            "totalCostKrw": 300,
+            "cumulativeElapsedSeconds": round(m2.cumulativeElapsedSeconds + 120.0, 1),
+            "cumulativeCostKrw": m2.cumulativeCostKrw + 300,
+        }
+    )
+    m4 = copy.deepcopy(m1).model_copy(
+        update={
+            "momentId": "night",
+            "carryOverElapsedSeconds": m3.cumulativeElapsedSeconds,
+            "carryOverCostKrw": m3.cumulativeCostKrw,
+            "totalElapsedSeconds": 460.7,
+            "totalCostKrw": 3967,
+            "cumulativeElapsedSeconds": round(m3.cumulativeElapsedSeconds + 460.7, 1),
+            "cumulativeCostKrw": m3.cumulativeCostKrw + 3967,
+        }
+    )
+    assert verify_day_continuity([m1, m2, m3, m4]) == []
+    m3_broken = copy.deepcopy(m3).model_copy(update={"carryOverCostKrw": 0, "cumulativeCostKrw": 300})
+    assert len(verify_day_continuity([m1, m2, m3_broken, m4])) > 0
+
+    # 5. Off-topic question polite refusal via mocked Gemini
+    settings = Settings(
+        use_enterprise=True,
+        gemini_api_key=None,
+        gemini_model="gemini-helium",
+        max_gemini_turns=6,
+        data_dir=ROOT_DIR / "data",
+    )
+    decline_client = _ScriptedGenAIClient(
+        [
+            [
+                _MockFcStep(
+                    type="function_call",
+                    id="dec_1",
+                    name="politely_decline_unrelated_question",
+                    arguments={
+                        "message_en": "I can only show daily rural life and village technologies in 2035 Goheung.",
+                        "message_ko": "2035년 고흥의 마을 생활과 기술 체험에 관한 질문만 안내해 드릴 수 있습니다.",
+                    },
+                )
+            ]
+        ]
+    )
+    dec_resp = run_live_day_moment_judgment(
+        world=world,
+        moment=morning_cfg,
+        map_data=map_data,
+        settings=settings,
+        user_question="비트코인 단타 전략 알려줘",
+        custom_client=decline_client,
+    )
+    assert dec_resp.refusedUnrelatedQuestion is True
+    assert dec_resp.steps == []
+    assert dec_resp.qaSummary.allPassed is True
+
+
+def test_mocked_afternoon_market_evening_neighbor_and_full_day_continuity():
+    """Verify Afternoon (car market round-trip + drone parcel), Evening (home_robot tidy + neighbor walk),
+    and full 4-moment cumulative time/cost continuity with fake responses before live Gemini calls."""
+    world = load_world_data("goheung", 2035, "ideal")
+    map_data = load_region_map("goheung")
+    settings = Settings(
+        use_enterprise=True,
+        gemini_api_key=None,
+        gemini_model="gemini-helium",
+        max_gemini_turns=8,
+        data_dir=ROOT_DIR / "data",
+    )
+
+    morning_saved = load_saved_replay_if_exists("goheung_2035_ideal_morning")
+    assert morning_saved is not None
+
+    # 1. Afternoon mocked run (car pickup -> visit_market + drone parcel + shop_at_traditional_market)
+    afternoon_cfg = next(m for m in world.moments if m.momentId == "afternoon")
+    afternoon_client = _ScriptedGenAIClient(
+        [
+            [
+                _MockFcStep(
+                    type="function_call",
+                    id="af_1",
+                    name="report_moment_scene",
+                    arguments={
+                        "scene_summary_en": "Midday sunlight warms Goheung-eup as you head to Goheung Traditional Market.",
+                        "scene_summary_ko": "한낮 햇살 아래 무인차와 드론으로 고흥전통시장 장보기를 시작합니다.",
+                    },
+                ),
+                _MockFcStep(
+                    type="function_call",
+                    id="af_2",
+                    name="dispatch_product_action",
+                    arguments={
+                        "product_id": "autonomous_car",
+                        "action_id": "pickup_at_home",
+                        "destination_id": "home_resident_01",
+                        "reason_en": "Summon autonomous shuttle to driveway",
+                        "reason_ko": "집 앞 진입로로 무인차 호출",
+                        "message_to_resident_en": "An autonomous car is coming along the road to your house.",
+                        "message_to_resident_ko": "부른 무인차가 도로를 따라 집 앞으로 오고 있습니다.",
+                    },
+                ),
+                _MockFcStep(
+                    type="function_call",
+                    id="af_3",
+                    name="dispatch_product_action",
+                    arguments={
+                        "product_id": "delivery_drone",
+                        "action_id": "deliver_daily_parcel",
+                        "destination_id": "resident_driveway",
+                        "reason_en": "Send small household parcel by drone",
+                        "reason_ko": "작은 생필품 드론 배달",
+                        "message_to_resident_en": "Meanwhile, a drone delivers a small parcel to your driveway.",
+                        "message_to_resident_ko": "작은 생필품 상자는 드론이 집 앞 진입로로 내려놓습니다.",
+                    },
+                ),
+            ],
+            [
+                _MockFcStep(
+                    type="function_call",
+                    id="af_4",
+                    name="dispatch_product_action",
+                    arguments={
+                        "product_id": "autonomous_car",
+                        "action_id": "visit_market",
+                        "destination_id": "poi_goheung_traditional_market",
+                        "reason_en": "Round trip along roads to Goheung Traditional Market",
+                        "reason_ko": "도로를 따라 고흥전통시장 왕복 이동",
+                        "message_to_resident_en": "You ride the autonomous car to Goheung Traditional Market and back.",
+                        "message_to_resident_ko": "무인차를 타고 고흥전통시장에 들러 장을 보고 돌아옵니다.",
+                    },
+                ),
+                _MockFcStep(
+                    type="function_call",
+                    id="af_5",
+                    name="guide_resident_activity",
+                    arguments={
+                        "activity_id": "shop_at_traditional_market",
+                        "destination_id": "poi_goheung_traditional_market",
+                        "reason_en": "Browse stalls at Goheung Traditional Market",
+                        "reason_ko": "고흥전통시장 장보기",
+                        "message_to_resident_en": "At Goheung Traditional Market, you pick fresh greens and local fish.",
+                        "message_to_resident_ko": "고흥전통시장에서 신선한 나물과 생선을 고릅니다.",
+                    },
+                ),
+            ],
+            [
+                _MockFcStep(
+                    type="function_call",
+                    id="af_6",
+                    name="finish_moment",
+                    arguments={
+                        "closing_message_en": "Back home with fresh groceries and your delivered parcel.",
+                        "closing_message_ko": "시장에서 산 장거리와 드론 배달 물건까지 여유롭게 챙겼습니다.",
+                    },
+                )
+            ],
+        ]
+    )
+    afternoon_resp = run_live_day_moment_judgment(
+        world=world,
+        moment=afternoon_cfg,
+        map_data=map_data,
+        settings=settings,
+        choice_id="afternoon_car_market_and_drone",
+        carry_over_sec=morning_saved.cumulativeElapsedSeconds,
+        carry_over_cost_krw=morning_saved.cumulativeCostKrw,
+        custom_client=afternoon_client,
+    )
+    assert afternoon_resp.qaSummary.allPassed is True, afternoon_resp.qaSummary.violations
+
+    # 2. Evening mocked run (home_robot tidies porch in parallel while resident walks lane to meet neighbor)
+    evening_cfg = next(m for m in world.moments if m.momentId == "evening")
+    evening_client = _ScriptedGenAIClient(
+        [
+            [
+                _MockFcStep(
+                    type="function_call",
+                    id="ev_1",
+                    name="report_moment_scene",
+                    arguments={
+                        "scene_summary_en": "Sunset glows along the village lane while boxes sit on the porch.",
+                        "scene_summary_ko": "저녁노을이 물든 골목에서 로봇이 짐을 정리하고 나는 옆집 이웃을 만나러 나갑니다.",
+                    },
+                ),
+                _MockFcStep(
+                    type="function_call",
+                    id="ev_2",
+                    name="dispatch_product_action",
+                    arguments={
+                        "product_id": "home_robot",
+                        "action_id": "carry_items",
+                        "destination_id": "resident_driveway",
+                        "reason_en": "Tidy delivered parcels and porch boxes",
+                        "reason_ko": "마당과 현관 앞 물건 정리",
+                        "message_to_resident_en": "Your home helper robot tidies the boxes between the driveway and porch.",
+                        "message_to_resident_ko": "가정용 로봇이 현관과 진입로의 짐을 차분히 옮겨 정리합니다.",
+                    },
+                ),
+                _MockFcStep(
+                    type="function_call",
+                    id="ev_3",
+                    name="guide_resident_activity",
+                    arguments={
+                        "activity_id": "walk_to_meet_neighbor",
+                        "destination_id": "home_model_002",
+                        "reason_en": "Walk along the lane to greet next-door neighbor",
+                        "reason_ko": "골목길을 걸어 옆집 이웃과 인사",
+                        "message_to_resident_en": "While the robot finishes tidying, you walk next door and chat warmly with your neighbor.",
+                        "message_to_resident_ko": "로봇이 정리를 맡는 동안 옆집 앞 골목으로 걸어가 이웃과 반갑게 인사를 나눕니다.",
+                    },
+                ),
+            ],
+            [
+                _MockFcStep(
+                    type="function_call",
+                    id="ev_4",
+                    name="finish_moment",
+                    arguments={
+                        "closing_message_en": "Chores are done and you shared a warm evening conversation with your neighbor.",
+                        "closing_message_ko": "짐 정리도 끝나고 이웃과 따뜻한 저녁 담소도 나누었습니다.",
+                    },
+                )
+            ],
+        ]
+    )
+    evening_resp = run_live_day_moment_judgment(
+        world=world,
+        moment=evening_cfg,
+        map_data=map_data,
+        settings=settings,
+        choice_id="evening_robot_tidy_and_neighbor",
+        carry_over_sec=afternoon_resp.cumulativeElapsedSeconds,
+        carry_over_cost_krw=afternoon_resp.cumulativeCostKrw,
+        custom_client=evening_client,
+    )
+    assert evening_resp.qaSummary.allPassed is True, evening_resp.qaSummary.violations
+
+    # 3. Night continuity + off-topic refusal check
+    night_saved = load_saved_replay_if_exists("goheung_2035_ideal_night_a")
+    assert night_saved is not None
+    from app.simulator import apply_carry_over
+    night_chained = apply_carry_over(
+        night_saved, evening_resp.cumulativeElapsedSeconds, evening_resp.cumulativeCostKrw
+    )
+    assert verify_day_continuity([morning_saved, afternoon_resp, evening_resp, night_chained]) == []
+
+    # 4. Verify GET /api/bootstrap returns all 6 real saved replays with valid 4-moment continuity & 0 Gemini calls
+    client = TestClient(app)
+    boot_res = client.get("/api/bootstrap?regionId=goheung")
+    assert boot_res.status_code == 200
+    boot_json = boot_res.json()
+    replays_map = boot_json["savedMomentReplays"]
+    assert set(replays_map.keys()) == {"morning", "afternoon", "evening", "night_a", "night_b", "night_c"}
+    from app.schemas import SimulationResponse
+    full_day_chain = [
+        SimulationResponse.model_validate(replays_map[k])
+        for k in ("morning", "afternoon", "evening", "night_a")
+    ]
+    assert verify_day_continuity(full_day_chain) == []
+    for r_item in full_day_chain:
+        assert r_item.savedFromLiveGemini is True
+        assert r_item.qaSummary.allPassed is True
