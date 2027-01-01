@@ -1,0 +1,133 @@
+{
+  "scenarioId": "goheung_2035_ideal_night_a",
+  "conditionCode": "A",
+  "regionId": "goheung",
+  "year": 2035,
+  "versionMode": "ideal",
+  "timeOfDay": "night",
+  "localClockLabel": "02:14 AM",
+  "title": {
+    "en": "Sudden Night Health Alert in Goheung (2035 · Ideal)",
+    "ko": "고흥의 밤에 갑자기 아프면 (2035년 · 이상 버전)"
+  },
+  "conditionBadge": {
+    "en": "Case A · Can walk if supported",
+    "ko": "상황 A · 부축을 받으면 걸을 수 있음"
+  },
+  "isPost2027Prediction": true,
+  "predictionBanner": {
+    "en": "Post-2027 scenes are AI predictions",
+    "ko": "2027년 이후는 AI의 예측입니다"
+  },
+  "predictionReasons": {
+    "headline": {
+      "en": "Why 2035 Goheung is predicted this way",
+      "ko": "2035년 고흥의 밤을 이렇게 예측한 이유"
+    },
+    "points": [
+      {
+        "en": "Drone delivery is already operating in Goheung across 4 hubs and 15 delivery spots (Fact, 2026), making automated night dispatch plausible when unit costs drop.",
+        "ko": "고흥은 이미 드론 배송 거점 4곳·배달점 15곳을 운영 중이므로(사실), 기기·관제 단가가 낮아지면 심야 출동 체계로 확장될 수 있습니다."
+      },
+      {
+        "en": "Unmanned robotaxi transition is planned from 2028 in nearby Gwangju (Plan); extending shared night standby pods to Goheung-eup by 2035 is modeled as an Ideal-version assumption.",
+        "ko": "인근 광주에서 2028년 무인 로보택시 전환이 계획되어 있으며(계획), 2035년 이상 버전에서는 고흥읍에도 야간 대기 무인차가 보급된다고 가정했습니다(가정)."
+      },
+      {
+        "en": "Consumer sleep biosignal watches (Fact) and first home helper robots at $499/mo (Fact, 2027) exist today; in the Ideal version, we assume their cost falls enough for solo rural households.",
+        "ko": "수면 생체신호 시계와 월 499달러 가정용 로봇 첫 배송은 이미 시작되었으며(사실), 이상 버전에서는 비용이 충분히 낮아진다고 보았습니다(가정)."
+      },
+      {
+        "en": "Neither AI nor devices diagnose any illness; they coordinate 119 / on-call medical staff (Simulated Connection), safe indoor/driveway support, and transfer to Goheung General Hospital's 24h emergency room.",
+        "ko": "AI와 기기는 병을 절대 진단하지 않으며, 119·당직 의료진 연결(가상 연결), 안전한 이동 보조, 고흥종합병원 24시간 응급실까지의 이송 및 인계 과정만 돕습니다."
+      }
+    ]
+  },
+  "resident": {
+    "id": "resident_virtual_01",
+    "isVirtual": true,
+    "label": {
+      "en": "Virtual Solo Resident",
+      "ko": "혼자 사는 가상 주민"
+    },
+    "houseId": "home_resident_01"
+  },
+  "conditions": {
+    "canWalkWithAssist": true,
+    "mobilitySummary": {
+      "en": "Resident can walk slowly if supported by a helper.",
+      "ko": "부축을 받으면 걸을 수 있습니다."
+    },
+    "droneAllowed": true,
+    "weatherSummary": {
+      "en": "Calm night breeze; drone flight is physically possible.",
+      "ko": "밤바람이 잔잔해 드론 비행이 물리적으로 가능합니다."
+    },
+    "carStandby": {
+      "roadNodeId": "rn_7994344506",
+      "label": {
+        "en": "Goheung Bus Terminal Standby Hub",
+        "ko": "고흥공용정류장 대기 거점"
+      },
+      "isFartherOutpost": false
+    }
+  },
+  "hubs": {
+    "nightHospitalPoiId": "poi_goheung_general_hospital",
+    "autonomousCarStandbyPoiId": "poi_goheung_bus_terminal",
+    "droneHubPoiId": "poi_goheung_general_hospital",
+    "excludedNightPoiIds": ["poi_goheung_health_center"]
+  },
+  "ambulancePolicy": {
+    "originPoiId": "poi_goheung_bus_terminal",
+    "originRoadNodeId": "rn_7994344506",
+    "originFoundInOsm": false,
+    "originBasis": "assumption",
+    "originNote": {
+      "en": "No fire station or 119 safety center is present in Goheung-eup OpenStreetMap; ambulance departure from Goheung Bus Terminal is an Assumption.",
+      "ko": "고흥읍 OpenStreetMap에 소방서·119안전센터가 없어 고흥공용정류장(터미널)에서 구급차가 출발한다고 가정합니다."
+    },
+    "speedKmh": 45.0,
+    "speedBasis": "assumption",
+    "stretcherBoardingSeconds": 35.0,
+    "costKrw": 0
+  },
+  "handoverPolicy": {
+    "preNotifiedSeconds": 45.0,
+    "unnotifiedSeconds": 180.0,
+    "basis": "assumption",
+    "note": {
+      "en": "Hospital handover takes 45s when on-call staff are notified in advance vs 180s without advance notice (Assumption).",
+      "ko": "당직 의료진에게 미리 알린 경우 병원 인계 45초, 미리 알리지 않은 경우 180초 소요 (가정)."
+    }
+  },
+  "medicalContacts": [
+    {
+      "targetId": "119",
+      "label": {
+        "en": "119 Emergency Dispatch",
+        "ko": "119 구급상황실"
+      },
+      "badge": {
+        "en": "Simulated Connection",
+        "ko": "가상 연결"
+      },
+      "durationSeconds": 20,
+      "costKrw": 0
+    },
+    {
+      "targetId": "on_call_staff",
+      "label": {
+        "en": "On-Call Emergency Medical Staff (Goheung General Hospital)",
+        "ko": "당직 의료진 (고흥종합병원 응급실)"
+      },
+      "badge": {
+        "en": "Simulated Connection",
+        "ko": "가상 연결"
+      },
+      "durationSeconds": 25,
+      "costKrw": 0
+    }
+  ],
+  "maxGeminiTurns": 14
+}

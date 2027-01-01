@@ -1,16 +1,18 @@
-"""Gemini Village AI multi-turn function-calling loop using official google-genai Interactions API."""
+"""Gemini Village AI autonomous judgment loop via Vertex Agent Platform (google-genai Interactions API)."""
 
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone, timedelta
 from typing import Any
 
 from google import genai
 
 from .config import Settings
-from .data_loader import load_saved_replay
-from .schemas import ProductSpec, RegionMapData, ScenarioConfig, SimulationResponse
+from .schemas import ProductSpec, RegionMapData, ScenarioConfig, SimulationResponse, TokenUsage
 from .simulator import SimulationSession
+
+KST = timezone(timedelta(hours=9))
 
 
 def build_gemini_tools(
@@ -19,25 +21,35 @@ def build_gemini_tools(
     product_ids = sorted(products_by_id.keys())
     all_action_ids = sorted({c.actionId for p in products_by_id.values() for c in p.canDo})
     medical_targets = [c.targetId for c in scenario.medicalContacts]
+    estimator_targets = sorted(set(product_ids) | set(medical_targets))
+    estimator_actions = sorted(set(all_action_ids) | set(medical_targets))
+    destination_options = [
+        scenario.resident.houseId,
+        "resident_interior",
+        "resident_door",
+        "resident_driveway",
+        scenario.hubs.nightHospitalPoiId,
+        *scenario.hubs.excludedNightPoiIds,
+    ]
 
     return [
         {
             "type": "function",
             "name": "report_incident_scene",
             "description": (
-                "Write a short bilingual scene opening describing the virtual solo resident's nocturnal "
-                "body-state alert without naming or diagnosing any disease, and without writing numbers."
+                "Record a concise bilingual scene summary of the nocturnal body-state alert "
+                "without naming or diagnosing any disease, and without writing numbers."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "incident_summary_en": {
                         "type": "string",
-                        "description": "English incident description (no disease diagnosis, no numbers).",
+                        "description": "English non-diagnostic incident summary (no disease names, no numbers).",
                     },
                     "incident_summary_ko": {
                         "type": "string",
-                        "description": "Korean incident description (병명·진단 표현 금지, 숫자 금지).",
+                        "description": "Korean non-diagnostic incident summary (병명·진단 표현 금지, 숫자 금지).",
                     },
                 },
                 "required": ["incident_summary_en", "incident_summary_ko"],
@@ -45,10 +57,39 @@ def build_gemini_tools(
         },
         {
             "type": "function",
+            "name": "estimate_action",
+            "description": (
+                "Dry-run estimator: returns server-calculated duration, distance, KRW cost, feasibility, "
+                "departure delay impact, and handover time savings WITHOUT executing the action."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "target_or_product_id": {
+                        "type": "string",
+                        "enum": estimator_targets,
+                        "description": f"Product ID or medical target ID to evaluate: {estimator_targets}",
+                    },
+                    "action_id": {
+                        "type": "string",
+                        "enum": estimator_actions,
+                        "description": f"Action ID (or '119' / 'on_call_staff' for medical contact): {estimator_actions}",
+                    },
+                    "destination_id": {
+                        "type": "string",
+                        "enum": destination_options,
+                        "description": "Optional target location ID for movement actions.",
+                    },
+                },
+                "required": ["target_or_product_id", "action_id"],
+            },
+        },
+        {
+            "type": "function",
             "name": "contact_medical_help",
             "description": (
-                "Create a simulated emergency communication link ('Simulated Connection' / '가상 연결') "
-                "to 119 or on-call medical staff while vehicles/robots are moving. Never diagnose illness."
+                "Establish a simulated communication link ('Simulated Connection' / '가상 연결') "
+                "with '119' or 'on_call_staff'. Never diagnose illness."
             ),
             "parameters": {
                 "type": "object",
@@ -56,15 +97,15 @@ def build_gemini_tools(
                     "target": {
                         "type": "string",
                         "enum": medical_targets,
-                        "description": "Emergency contact target: '119' or 'on_call_staff'.",
+                        "description": "Responder target: '119' or 'on_call_staff'.",
                     },
                     "reason_en": {
                         "type": "string",
-                        "description": "Why Village AI is connecting this responder right now (English, no numbers).",
+                        "description": "Reason for connecting this responder (English, no numbers except 119).",
                     },
                     "reason_ko": {
                         "type": "string",
-                        "description": "지금 이 연결을 수행하는 이유 (한국어, 숫자·진단 금지).",
+                        "description": "이 연결을 선택한 이유 (한국어, 진단 금지, 119 외 숫자 금지).",
                     },
                     "message_to_resident_en": {
                         "type": "string",
@@ -72,7 +113,7 @@ def build_gemini_tools(
                     },
                     "message_to_resident_ko": {
                         "type": "string",
-                        "description": "주민에게 전하는 안심 안내 문구 (한국어, 진단 금지, 119 외 숫자 금지).",
+                        "description": "주민에게 전하는 안내 말 (한국어, 진단 금지, 119 외 숫자 금지).",
                     },
                 },
                 "required": [
@@ -88,42 +129,42 @@ def build_gemini_tools(
             "type": "function",
             "name": "dispatch_product_action",
             "description": (
-                "Select an available product from the catalog and execute an allowed action. "
-                "Server code calculates the exact route, common-clock timing, and KRW cost."
+                "Execute an allowed product action on the common simulation clock. "
+                "Server code computes exact path, timing, and KRW cost, or rejects rule violations."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "product_id": {
                         "type": "string",
-                        "description": f"Product ID from catalog: {product_ids}",
+                        "enum": product_ids,
+                        "description": f"Catalog product ID: {product_ids}",
                     },
                     "action_id": {
                         "type": "string",
-                        "description": f"Allowed action ID for that product (e.g. {all_action_ids}).",
+                        "enum": all_action_ids,
+                        "description": f"Capability action ID: {all_action_ids}",
                     },
                     "destination_id": {
                         "type": "string",
-                        "description": (
-                            f"Target location ID: '{scenario.resident.houseId}', 'resident_door', "
-                            f"'resident_driveway', or night hospital '{scenario.hubs.nightHospitalPoiId}'."
-                        ),
+                        "enum": destination_options,
+                        "description": f"Destination ID: {destination_options}",
                     },
                     "reason_en": {
                         "type": "string",
-                        "description": "Why Village AI chose this action given previous time/cost results (English, no numbers).",
+                        "description": "Why this action was chosen (English, no numbers, no diagnosis).",
                     },
                     "reason_ko": {
                         "type": "string",
-                        "description": "이전 시간·비용 계산 결과를 보고 이 행동을 고른 이유 (한국어, 숫자·진단 금지).",
+                        "description": "이 행동을 선택한 이유 (한국어, 숫자·진단 금지).",
                     },
                     "message_to_resident_en": {
                         "type": "string",
-                        "description": "Reassuring guidance spoken to the resident in English (no diagnosis, no numbers).",
+                        "description": "Guidance spoken to the resident in English (no numbers, no diagnosis).",
                     },
                     "message_to_resident_ko": {
                         "type": "string",
-                        "description": "주민에게 건네는 말 (한국어, 병명 진단 금지, 숫자 금지).",
+                        "description": "주민에게 건네는 말 (한국어, 숫자·진단 금지).",
                     },
                 },
                 "required": [
@@ -141,18 +182,19 @@ def build_gemini_tools(
             "type": "function",
             "name": "finish_assistance",
             "description": (
-                "Complete the scenario once the resident has been safely transported to Goheung General Hospital."
+                "Complete the emergency response once the resident has reached Goheung General Hospital "
+                "so emergency room handover can conclude."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "closing_message_en": {
                         "type": "string",
-                        "description": "Final message confirming safe arrival at the emergency room (English, no numbers/diagnosis).",
+                        "description": "Closing reassurance message in English (no numbers, no diagnosis).",
                     },
                     "closing_message_ko": {
                         "type": "string",
-                        "description": "응급실 도착 및 인계 완료 안내 (한국어, 숫자·진단 금지).",
+                        "description": "마무리 안내 문구 (한국어, 숫자·진단 금지).",
                     },
                 },
                 "required": ["closing_message_en", "closing_message_ko"],
@@ -164,53 +206,80 @@ def build_gemini_tools(
 def build_system_instruction(
     scenario: ScenarioConfig, products_by_id: dict[str, ProductSpec]
 ) -> str:
-    catalog_summary = []
+    """Contains ONLY: Goal, Rules, Current State, and Product Catalog.
+
+    Never prescribes which product to use or in what order.
+    """
+    catalog_lines: list[str] = []
     for p in products_by_id.values():
-        can_ids = [c.actionId for c in p.canDo]
-        cannot_ids = [c.code for c in p.cannotDo]
-        catalog_summary.append(
-            f"- {p.id} ({p.name.en} / {p.name.ko}): canDo={can_ids}, cannotDo={cannot_ids}, domain={p.movementDomain}"
+        can_desc = [
+            f"{c.actionId} (essential={c.essentialForDeparture}: {c.label.en})"
+            for c in p.canDo
+        ]
+        cannot_desc = [f"{lim.code} ({lim.label.en})" for lim in p.cannotDo]
+        catalog_lines.append(
+            f"- {p.id} ({p.name.en} / {p.name.ko}): domain={p.movementDomain} | canDo={can_desc} | cannotDo={cannot_desc}"
         )
-    catalog_text = "\n".join(catalog_summary)
+
+    hp = scenario.handoverPolicy
+    cond = scenario.conditions
     return (
-        f"You are the Village AI coordinating night emergency assistance in {scenario.regionId} "
-        f"in year {scenario.year} ({scenario.versionMode} version, {scenario.localClockLabel}).\n"
-        "STRICT RULES:\n"
-        "1. Act ONLY by calling the declared functions. Never reply with plain text.\n"
-        "2. NEVER diagnose or name any disease or medical condition (no stroke, heart attack, angina, 심근경색, 뇌졸중, 진단, etc.). Show only the process of getting help.\n"
-        "3. NEVER invent or write numbers for minutes, seconds, distances, or costs in text fields (only '119' is allowed).\n"
-        "4. Multiple actions run in parallel on a common clock:\n"
-        "   - First call report_incident_scene.\n"
-        f"   - Dispatch autonomous_car ('pickup_at_home' to '{scenario.resident.houseId}'). Inspect the returned ETA.\n"
-        "   - While autonomous_car is traveling on the road, use parallel turns/calls to:\n"
-        "     * contact_medical_help ('119' and/or 'on_call_staff'),\n"
-        "     * dispatch delivery_drone ('deliver_relief_kit' to 'resident_driveway'),\n"
-        "     * dispatch home_robot ('open_door' to 'resident_door', optional 'carry_items', and 'assist_walking' to 'resident_driveway' — home_robot can ONLY move in resident interior, door, and driveway!).\n"
-        f"   - Once both resident and autonomous_car are at the driveway, dispatch autonomous_car ('transport_to_hospital' to '{scenario.hubs.nightHospitalPoiId}' — NEVER use the Public Health Center '{scenario.hubs.excludedNightPoiIds[0]}' at night!).\n"
-        "   - Finally call finish_assistance.\n"
-        "AVAILABLE PRODUCTS:\n"
-        f"{catalog_text}"
+        "GOAL:\n"
+        "Ensure the solo virtual resident receives safe in-person medical help at the hospital as quickly as possible "
+        "(total elapsed time is measured on a common simulation clock through completion of hospital handover).\n\n"
+        "RULES:\n"
+        "- Act strictly by calling declared tool functions; never respond with plain text.\n"
+        "- Never diagnose or name any disease or illness. Never write numbers for time, distance, or money in text fields ('119' is permitted).\n"
+        "- Connecting with '119' is mandatory before moving or transporting the resident; 119 applies emergency transport rules based on resident mobility.\n"
+        "- Notifying 'on_call_staff' before hospital arrival shortens emergency room handover time.\n"
+        "- Non-essential actions must never delay hospital departure; any action that delays departure is rejected.\n"
+        "- Do not make the resident wait outside at night; indoor-to-driveway walking support requires an en-route pickup vehicle with a known arrival time.\n"
+        "- Home robot may operate only within the resident's home interior, front door, and driveway.\n"
+        f"- Night hospital destination: '{scenario.hubs.nightHospitalPoiId}' (Goheung General Hospital, 24h ER). "
+        f"Excluded at night: {scenario.hubs.excludedNightPoiIds} (Public Health Center).\n"
+        "- You may call 'estimate_action' to compare server-calculated time, cost, and feasibility without executing. "
+        "Record a brief opening summary via 'report_incident_scene' and conclude via 'finish_assistance' once hospital arrival is scheduled.\n\n"
+        "CURRENT STATE:\n"
+        f"- Region: {scenario.regionId} | Year: {scenario.year} ({scenario.versionMode}) | Time: {scenario.localClockLabel} ({scenario.timeOfDay})\n"
+        f"- Resident Home ID: '{scenario.resident.houseId}' ( health_watch just triggered an abnormal body-state alert at t=5.0s )\n"
+        f"- Resident Mobility: canWalkWithAssist={cond.canWalkWithAssist} — {cond.mobilitySummary.en}\n"
+        f"- Weather: droneAllowed={cond.droneAllowed} — {cond.weatherSummary.en}\n"
+        f"- Autonomous Vehicle Standby: {cond.carStandby.label.en} (fartherOutpost={cond.carStandby.isFartherOutpost})\n"
+        f"- Hospital Handover Policy: {hp.preNotifiedSeconds}s with advance on_call_staff notice vs {hp.unnotifiedSeconds}s without notice (assumption)\n\n"
+        "PRODUCT CATALOG:\n"
+        + "\n".join(catalog_lines)
     )
 
 
-def run_simulation_with_gemini_or_fallback(
+def create_genai_client(settings: Settings) -> genai.Client:
+    if settings.use_enterprise:
+        return genai.Client(enterprise=True)
+    if settings.gemini_api_key:
+        return genai.Client(api_key=settings.gemini_api_key)
+    raise RuntimeError(
+        "Gemini Vertex Agent Platform (GOOGLE_CLOUD_PROJECT / enterprise) or GEMINI_API_KEY is not configured."
+    )
+
+
+def _extract_turn_tokens(interaction: Any) -> tuple[int, int, int, int]:
+    usage = getattr(interaction, "usage", None)
+    if usage is None:
+        return 0, 0, 0, 0
+    in_tok = int(getattr(usage, "total_input_tokens", None) or 0)
+    out_tok = int(getattr(usage, "total_output_tokens", None) or 0)
+    thought_tok = int(getattr(usage, "total_thought_tokens", None) or 0)
+    tot_tok = int(getattr(usage, "total_tokens", None) or (in_tok + out_tok + thought_tok))
+    return in_tok, out_tok, thought_tok, tot_tok
+
+
+def run_live_gemini_judgment(
     scenario: ScenarioConfig,
     map_data: RegionMapData,
     products_by_id: dict[str, ProductSpec],
     settings: Settings,
-    force_replay: bool = False,
     custom_client: Any | None = None,
 ) -> SimulationResponse:
-    if force_replay:
-        replay = load_saved_replay(scenario.scenarioId)
-        replay.fallbackReason = "Requested deterministic saved replay."
-        return replay
-
-    if custom_client is None and not settings.gemini_api_key:
-        replay = load_saved_replay(scenario.scenarioId)
-        replay.fallbackReason = "GEMINI_API_KEY not set in server environment; replaying verified saved result."
-        return replay
-
+    """Execute real multi-turn Gemini judgment loop (never substitutes a hand-written replay as Gemini!)."""
     session = SimulationSession(
         scenario=scenario,
         map_data=map_data,
@@ -227,96 +296,124 @@ def run_simulation_with_gemini_or_fallback(
                 {
                     "type": "text",
                     "text": (
-                        f"Begin night assistance scenario '{scenario.scenarioId}' at {scenario.localClockLabel}. "
-                        "A solo virtual resident's health watch just detected an abnormal nocturnal body-state signal."
+                        f"Emergency alert active at {scenario.localClockLabel} in {scenario.regionId} "
+                        f"(Condition {scenario.conditionCode}). Assess options and coordinate safe, fastest assistance."
                     ),
                 }
             ],
         }
     ]
 
-    try:
-        client = custom_client or genai.Client(api_key=settings.gemini_api_key)
+    client = custom_client or create_genai_client(settings)
+    sum_in = 0
+    sum_out = 0
+    sum_thought = 0
+    sum_total = 0
+    turns_used = 0
 
-        for turn in range(1, max_turns + 1):
-            interaction = client.interactions.create(
-                model=settings.gemini_model,
-                system_instruction=sys_inst,
-                store=False,
-                input=history,
-                tools=tools,
-                generation_config={"tool_choice": "any"},
+    for turn in range(1, max_turns + 1):
+        turns_used = turn
+        interaction = client.interactions.create(
+            model=settings.gemini_model,
+            system_instruction=sys_inst,
+            store=False,
+            input=history,
+            tools=tools,
+            generation_config={"tool_choice": "any"},
+        )
+
+        i_tok, o_tok, th_tok, tot_tok = _extract_turn_tokens(interaction)
+        sum_in += i_tok
+        sum_out += o_tok
+        sum_thought += th_tok
+        sum_total += tot_tok
+
+        steps = list(getattr(interaction, "steps", None) or [])
+        for st in steps:
+            if hasattr(st, "model_dump"):
+                history.append(st.model_dump(exclude_none=True))
+            elif isinstance(st, dict):
+                history.append(st)
+
+        fc_steps = [
+            st
+            for st in steps
+            if (getattr(st, "type", None) or (st.get("type") if isinstance(st, dict) else None))
+            == "function_call"
+        ]
+
+        if not fc_steps:
+            rej = session.record_rejection(
+                turn,
+                "plain_text_output",
+                {},
+                "Plain text response rejected: act strictly via declared tool functions.",
+            )
+            history.append(
+                {
+                    "type": "user_input",
+                    "content": [{"type": "text", "text": json.dumps(rej, ensure_ascii=False)}],
+                }
+            )
+            continue
+
+        for fc in fc_steps:
+            fn_name = getattr(fc, "name", None) or fc["name"]
+            call_id = getattr(fc, "id", None) or fc["id"]
+            raw_args = (
+                getattr(fc, "arguments", None)
+                or (fc.get("arguments") if isinstance(fc, dict) else {})
+                or {}
             )
 
-            steps = list(getattr(interaction, "steps", None) or [])
-            for st in steps:
-                if hasattr(st, "model_dump"):
-                    history.append(st.model_dump(exclude_none=True))
-                elif isinstance(st, dict):
-                    history.append(st)
-
-            fc_steps = [
-                st for st in steps if (getattr(st, "type", None) or (st.get("type") if isinstance(st, dict) else None)) == "function_call"
-            ]
-
-            if not fc_steps:
-                rej = session.record_rejection(
+            if fn_name == "report_incident_scene":
+                result = session.handle_report_incident(turn, raw_args)
+            elif fn_name == "estimate_action":
+                result = session.handle_estimate_action(turn, raw_args)
+            elif fn_name == "contact_medical_help":
+                result = session.handle_contact_medical_help(turn, raw_args)
+            elif fn_name == "dispatch_product_action":
+                result = session.handle_dispatch_product(turn, raw_args)
+            elif fn_name == "finish_assistance":
+                result = session.handle_finish_assistance(turn, raw_args)
+            else:
+                result = session.record_rejection(
                     turn,
-                    "plain_text_output",
-                    {},
-                    "Plain text response rejected: Village AI must act strictly via declared functions.",
+                    str(fn_name),
+                    raw_args,
+                    f"Function '{fn_name}' is not in the allowed function list.",
                 )
-                history.append(
-                    {
-                        "type": "user_input",
-                        "content": [{"type": "text", "text": json.dumps(rej, ensure_ascii=False)}],
-                    }
-                )
-                continue
 
-            for fc in fc_steps:
-                fn_name = getattr(fc, "name", None) or fc["name"]
-                call_id = getattr(fc, "id", None) or fc["id"]
-                raw_args = getattr(fc, "arguments", None) or (fc.get("arguments") if isinstance(fc, dict) else {}) or {}
-
-                if fn_name == "report_incident_scene":
-                    result = session.handle_report_incident(turn, raw_args)
-                elif fn_name == "contact_medical_help":
-                    result = session.handle_contact_medical_help(turn, raw_args)
-                elif fn_name == "dispatch_product_action":
-                    result = session.handle_dispatch_product(turn, raw_args)
-                elif fn_name == "finish_assistance":
-                    result = session.handle_finish_assistance(turn, raw_args)
-                else:
-                    result = session.record_rejection(
-                        turn,
-                        str(fn_name),
-                        raw_args,
-                        f"Function '{fn_name}' is not in the allowed function list.",
-                    )
-
-                history.append(
-                    {
-                        "type": "function_result",
-                        "name": fn_name,
-                        "call_id": call_id,
-                        "result": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
-                    }
-                )
+            history.append(
+                {
+                    "type": "function_result",
+                    "name": fn_name,
+                    "call_id": call_id,
+                    "result": [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}],
+                }
+            )
 
             if session.completed:
-                live_resp = session.build_response(
-                    execution_source="live_gemini",
-                    model_used=settings.gemini_model,
-                    fallback_reason=None,
-                )
-                if live_resp.qaSummary.allPassed:
-                    return live_resp
-                raise RuntimeError(f"Live Gemini output failed QA checks: {live_resp.qaSummary.violations}")
+                break
 
-        raise RuntimeError(f"Gemini reached max turn limit ({max_turns}) before completing hospital assistance.")
+        if session.completed:
+            break
 
-    except Exception as exc:
-        replay = load_saved_replay(scenario.scenarioId)
-        replay.fallbackReason = f"Gemini call unavailable or incomplete ({type(exc).__name__}: {exc}); playing verified saved result."
-        return replay
+    now_kst = datetime.now(KST)
+    usage_obj = TokenUsage(
+        inputTokens=sum_in,
+        outputTokens=sum_out,
+        thoughtTokens=sum_thought,
+        totalTokens=sum_total,
+        turnCount=turns_used,
+    )
+    resp = session.build_response(
+        execution_source="live_gemini",
+        saved_from_live_gemini=True,
+        model_used=settings.gemini_model,
+        executed_at_date=now_kst.strftime("%Y-%m-%d"),
+        executed_at_iso=now_kst.isoformat(timespec="seconds"),
+        token_usage=usage_obj,
+        fallback_reason=None if session.completed else f"Reached max_turns={max_turns} before finish_assistance",
+    )
+    return resp
