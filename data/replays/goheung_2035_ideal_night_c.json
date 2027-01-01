@@ -1,0 +1,2007 @@
+{
+  "scenarioId": "goheung_2035_ideal_night_c",
+  "conditionCode": "C",
+  "regionId": "goheung",
+  "year": 2035,
+  "versionMode": "ideal",
+  "executionSource": "saved_gemini_replay",
+  "savedFromLiveGemini": true,
+  "modelUsed": "gemini-helium",
+  "executedAtDate": "2027-01-02",
+  "executedAtIso": "2027-01-02T00:44:22+09:00",
+  "tokenUsage": {
+    "inputTokens": 40561,
+    "outputTokens": 1752,
+    "thoughtTokens": 2918,
+    "totalTokens": 45231,
+    "turnCount": 7
+  },
+  "fallbackReason": null,
+  "incidentSummary": {
+    "en": "A nocturnal alert was triggered by the health watch inside the solo resident's home, indicating an unexpected change in body state. The resident can walk slowly with support, strong wind prevents drone takeoff, and an autonomous vehicle is stationed at the farther standby point. The goal is to arrange prompt, safe support to the night emergency hospital.",
+    "ko": "혼자 거주하는 주민의 집 안에서 건강 시계가 야간 이상 신호를 감지하여 몸 상태의 갑작스러운 변화를 알렸습니다. 주민은 보조를 받으면 천천히 걸을 수 있으며, 강풍으로 인해 드론 이륙은 불가능하고 무인차는 외곽 대기 지점에 있습니다. 야간 응급 의료기관으로 신속하고 안전하게 이동할 수 있도록 지원이 필요합니다."
+  },
+  "closingMessage": {
+    "en": "Your arrival at Goheung General Hospital has been scheduled and the on-call emergency room team is ready to receive you promptly upon arrival. Please continue resting calmly during the ride; you are in safe hands.",
+    "ko": "고흥종합병원 도착 일정이 모두 확정되었으며, 당직 응급실 팀이 도착 즉시 신속하게 인계할 수 있도록 준비를 마쳤습니다. 이동하는 동안 편안한 마음으로 안심하고 쉬어 주세요."
+  },
+  "steps": [
+    {
+      "stepIndex": 1,
+      "kind": "product_action",
+      "actorId": "health_watch",
+      "actorLabel": {
+        "en": "Health Watch",
+        "ko": "건강 시계"
+      },
+      "actionId": "detect_vital_anomaly",
+      "actionLabel": {
+        "en": "Detect body-state change and alert Village AI",
+        "ko": "몸 상태 변화 감지 및 마을 AI 알림"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 0.0,
+      "endSec": 5.0,
+      "durationSeconds": 5.0,
+      "distanceMeters": 0.0,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "Solo Resident's Home (Virtual · Model)",
+        "ko": "독거 주민의 집 (가상 인물 · 모형)"
+      },
+      "toLabel": {
+        "en": "Goheung Village AI Hub",
+        "ko": "고흥 마을 AI 관제"
+      },
+      "path3d": [
+        [
+          -363.14,
+          12.1,
+          439.47
+        ]
+      ],
+      "reason": {
+        "en": "Sleep biosignal shift detected at night; alerting Village AI.",
+        "ko": "심야 수면 중 몸 상태 변화 신호가 감지되어 마을 AI에 알림을 보냅니다."
+      },
+      "messageToResident": {
+        "en": "Your watch noticed an unusual body-state change. Connecting Village AI support.",
+        "ko": "시계에서 몸 상태 변화 신호를 확인했습니다. 마을 AI 도움 체계를 시작합니다."
+      }
+    },
+    {
+      "stepIndex": 2,
+      "kind": "medical_contact",
+      "actorId": "medical_119",
+      "actorLabel": {
+        "en": "119 Emergency Dispatch",
+        "ko": "119 구급상황실"
+      },
+      "actionId": "119",
+      "actionLabel": {
+        "en": "Connect with 119 Emergency Dispatch",
+        "ko": "119 구급상황실 연결"
+      },
+      "isSimulatedConnection": true,
+      "connectionBadge": {
+        "en": "Simulated Connection",
+        "ko": "가상 연결"
+      },
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 5.0,
+      "endSec": 25.0,
+      "durationSeconds": 20.0,
+      "distanceMeters": 0.0,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "Solo Resident's Home (Virtual · Model)",
+        "ko": "독거 주민의 집 (가상 인물 · 모형)"
+      },
+      "toLabel": {
+        "en": "119 Emergency Dispatch",
+        "ko": "119 구급상황실"
+      },
+      "path3d": [
+        [
+          -363.14,
+          12.1,
+          439.47
+        ],
+        [
+          1224.75,
+          30.94,
+          -1532.51
+        ]
+      ],
+      "reason": {
+        "en": "Connecting with 119 is required to confirm emergency transport authorization based on the resident's mobility before moving or transporting the resident.",
+        "ko": "주민을 이동하거나 이송하기 전에 보행 가능 상태에 따른 응급 이송 절차를 확인하고 승인받기 위해 119와 연결합니다."
+      },
+      "messageToResident": {
+        "en": "I am connecting you with 119 emergency support right away so we can arrange safe transport to the night emergency hospital. Please stay seated inside and rest calmly while help is coordinated.",
+        "ko": "야간 응급 의료기관으로 안전하게 이동할 수 있도록 지금 바로 119와 연결하고 있습니다. 지원이 준비되는 동안 집 안에서 편안히 앉아 기다려 주세요."
+      }
+    },
+    {
+      "stepIndex": 3,
+      "kind": "product_action",
+      "actorId": "autonomous_car",
+      "actorLabel": {
+        "en": "Autonomous Vehicle",
+        "ko": "무인차"
+      },
+      "actionId": "pickup_at_home",
+      "actionLabel": {
+        "en": "Drive along roads to the resident's driveway",
+        "ko": "호출 시 도로를 따라 주민 집 진입로 앞까지 오기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 6.0,
+      "endSec": 295.1,
+      "durationSeconds": 289.1,
+      "distanceMeters": 2810.58,
+      "costKrw": 1903,
+      "fromLabel": {
+        "en": "Outer Goheung-eup Standby Point (Farther Away)",
+        "ko": "고흥읍 외곽 도로 대기 지점 (평소보다 먼 곳)"
+      },
+      "toLabel": {
+        "en": "Road in Front of Resident Driveway",
+        "ko": "주민의 집 진입로 앞 도로"
+      },
+      "path3d": [
+        [
+          1471.25,
+          29.38,
+          -673.49
+        ],
+        [
+          1471.48,
+          29.4,
+          -669.65
+        ],
+        [
+          1471.68,
+          29.41,
+          -667.51
+        ],
+        [
+          1471.48,
+          29.41,
+          -665.14
+        ],
+        [
+          1471.16,
+          29.4,
+          -662.95
+        ],
+        [
+          1470.56,
+          29.39,
+          -660.9
+        ],
+        [
+          1469.81,
+          29.37,
+          -659.09
+        ],
+        [
+          1468.79,
+          29.34,
+          -657.36
+        ],
+        [
+          1467.39,
+          29.3,
+          -655.78
+        ],
+        [
+          1465.76,
+          29.24,
+          -654.71
+        ],
+        [
+          1464.08,
+          29.19,
+          -653.97
+        ],
+        [
+          1462.31,
+          29.13,
+          -653.59
+        ],
+        [
+          1460.27,
+          29.06,
+          -653.54
+        ],
+        [
+          1458.59,
+          29.01,
+          -653.73
+        ],
+        [
+          1400.74,
+          28.35,
+          -663.23
+        ],
+        [
+          1400.11,
+          28.15,
+          -659.01
+        ],
+        [
+          1379.11,
+          27.7,
+          -545.08
+        ],
+        [
+          1394.3,
+          28.61,
+          -541.47
+        ],
+        [
+          1396.19,
+          28.76,
+          -540.52
+        ],
+        [
+          1397.23,
+          28.91,
+          -538.45
+        ],
+        [
+          1397.49,
+          29.09,
+          -534.56
+        ],
+        [
+          1397.31,
+          29.34,
+          -528.42
+        ],
+        [
+          1396.19,
+          29.37,
+          -525.44
+        ],
+        [
+          1393.77,
+          29.29,
+          -521.9
+        ],
+        [
+          1391.53,
+          29.11,
+          -520.97
+        ],
+        [
+          1388.74,
+          28.85,
+          -520.97
+        ],
+        [
+          1384.19,
+          28.42,
+          -521.29
+        ],
+        [
+          1346.43,
+          25.91,
+          -525.68
+        ],
+        [
+          1335.31,
+          27.48,
+          -526.46
+        ],
+        [
+          1332.42,
+          26.94,
+          -514.91
+        ],
+        [
+          1323.49,
+          24.76,
+          -467.38
+        ],
+        [
+          1316.74,
+          23.31,
+          -433.13
+        ],
+        [
+          1313.36,
+          22.53,
+          -413.83
+        ],
+        [
+          1310.23,
+          21.5,
+          -391.64
+        ],
+        [
+          1308.78,
+          18.08,
+          -303.6
+        ],
+        [
+          1292.62,
+          16.53,
+          -298.04
+        ],
+        [
+          1282.73,
+          16.85,
+          -294.42
+        ],
+        [
+          1277.9,
+          16.82,
+          -288.4
+        ],
+        [
+          1272.36,
+          16.75,
+          -282.37
+        ],
+        [
+          1266.08,
+          16.71,
+          -277.78
+        ],
+        [
+          1264.15,
+          16.55,
+          -273.69
+        ],
+        [
+          1264.4,
+          16.35,
+          -269.82
+        ],
+        [
+          1267.77,
+          15.8,
+          -259.61
+        ],
+        [
+          1267.0,
+          15.41,
+          -251.52
+        ],
+        [
+          1264.69,
+          14.79,
+          -236.88
+        ],
+        [
+          1257.75,
+          14.28,
+          -228.02
+        ],
+        [
+          1243.5,
+          14.34,
+          -223.01
+        ],
+        [
+          1235.01,
+          14.43,
+          -216.46
+        ],
+        [
+          1227.69,
+          13.61,
+          -202.98
+        ],
+        [
+          1214.6,
+          13.63,
+          -176.0
+        ],
+        [
+          1207.13,
+          13.59,
+          -168.34
+        ],
+        [
+          1199.96,
+          13.46,
+          -160.97
+        ],
+        [
+          1195.33,
+          13.57,
+          -148.65
+        ],
+        [
+          1194.56,
+          13.78,
+          -135.55
+        ],
+        [
+          1189.93,
+          14.0,
+          -103.57
+        ],
+        [
+          1186.47,
+          15.21,
+          -92.01
+        ],
+        [
+          1174.52,
+          15.26,
+          -86.61
+        ],
+        [
+          1162.19,
+          14.34,
+          -86.61
+        ],
+        [
+          1145.86,
+          13.21,
+          -87.24
+        ],
+        [
+          1138.27,
+          12.97,
+          -86.69
+        ],
+        [
+          1132.7,
+          12.89,
+          -84.92
+        ],
+        [
+          1123.93,
+          12.85,
+          -79.59
+        ],
+        [
+          1109.79,
+          12.51,
+          -69.28
+        ],
+        [
+          1103.61,
+          12.25,
+          -62.58
+        ],
+        [
+          1096.39,
+          11.92,
+          -51.42
+        ],
+        [
+          1082.82,
+          10.42,
+          -32.67
+        ],
+        [
+          1077.34,
+          9.76,
+          -26.95
+        ],
+        [
+          1071.23,
+          9.03,
+          -22.12
+        ],
+        [
+          1057.78,
+          7.29,
+          -11.86
+        ],
+        [
+          1054.34,
+          6.8,
+          -8.88
+        ],
+        [
+          1049.57,
+          6.08,
+          -3.73
+        ],
+        [
+          1046.4,
+          5.82,
+          1.42
+        ],
+        [
+          1042.8,
+          5.52,
+          9.86
+        ],
+        [
+          1004.98,
+          5.84,
+          -3.76
+        ],
+        [
+          913.07,
+          7.02,
+          -36.84
+        ],
+        [
+          894.54,
+          7.04,
+          -43.5
+        ],
+        [
+          880.94,
+          6.89,
+          -48.4
+        ],
+        [
+          785.33,
+          5.65,
+          -81.69
+        ],
+        [
+          770.25,
+          5.56,
+          -86.94
+        ],
+        [
+          732.69,
+          5.68,
+          -101.17
+        ],
+        [
+          677.79,
+          6.61,
+          -121.89
+        ],
+        [
+          666.2,
+          6.55,
+          -86.72
+        ],
+        [
+          658.45,
+          6.75,
+          -65.61
+        ],
+        [
+          655.22,
+          6.82,
+          -58.94
+        ],
+        [
+          651.32,
+          6.92,
+          -52.26
+        ],
+        [
+          646.38,
+          7.08,
+          -46.0
+        ],
+        [
+          642.27,
+          7.24,
+          -41.28
+        ],
+        [
+          636.79,
+          7.45,
+          -36.07
+        ],
+        [
+          628.34,
+          7.7,
+          -32.95
+        ],
+        [
+          617.53,
+          8.04,
+          -29.47
+        ],
+        [
+          600.8,
+          8.57,
+          -24.87
+        ],
+        [
+          587.83,
+          8.86,
+          -22.43
+        ],
+        [
+          548.4,
+          9.77,
+          -17.67
+        ],
+        [
+          526.66,
+          10.37,
+          -15.68
+        ],
+        [
+          504.05,
+          10.98,
+          -14.44
+        ],
+        [
+          455.13,
+          12.82,
+          -11.78
+        ],
+        [
+          452.82,
+          12.9,
+          -11.81
+        ],
+        [
+          422.71,
+          14.23,
+          -11.18
+        ],
+        [
+          405.76,
+          15.0,
+          -10.84
+        ],
+        [
+          309.38,
+          15.2,
+          -10.6
+        ],
+        [
+          296.19,
+          14.56,
+          -11.78
+        ],
+        [
+          286.0,
+          13.86,
+          -13.2
+        ],
+        [
+          274.14,
+          13.06,
+          -15.1
+        ],
+        [
+          255.69,
+          14.76,
+          6.09
+        ],
+        [
+          243.46,
+          16.27,
+          19.62
+        ],
+        [
+          231.91,
+          16.8,
+          31.23
+        ],
+        [
+          187.96,
+          16.35,
+          75.7
+        ],
+        [
+          159.83,
+          16.4,
+          108.0
+        ],
+        [
+          149.62,
+          15.88,
+          118.76
+        ],
+        [
+          127.71,
+          16.08,
+          141.87
+        ],
+        [
+          106.69,
+          16.28,
+          163.98
+        ],
+        [
+          90.5,
+          16.69,
+          180.86
+        ],
+        [
+          65.36,
+          16.48,
+          206.14
+        ],
+        [
+          51.44,
+          15.49,
+          218.13
+        ],
+        [
+          39.59,
+          15.21,
+          229.37
+        ],
+        [
+          30.02,
+          14.96,
+          238.53
+        ],
+        [
+          11.89,
+          14.38,
+          256.19
+        ],
+        [
+          1.11,
+          14.12,
+          267.92
+        ],
+        [
+          -11.34,
+          14.06,
+          281.14
+        ],
+        [
+          -32.09,
+          12.35,
+          271.39
+        ],
+        [
+          -77.04,
+          10.49,
+          270.72
+        ],
+        [
+          -214.63,
+          9.3,
+          268.67
+        ],
+        [
+          -248.34,
+          9.19,
+          268.15
+        ],
+        [
+          -251.3,
+          9.2,
+          268.11
+        ],
+        [
+          -289.02,
+          9.44,
+          267.92
+        ],
+        [
+          -294.12,
+          9.47,
+          267.89
+        ],
+        [
+          -307.68,
+          9.77,
+          267.82
+        ],
+        [
+          -307.0,
+          9.95,
+          311.66
+        ],
+        [
+          -307.6,
+          9.98,
+          314.03
+        ],
+        [
+          -309.67,
+          10.05,
+          316.1
+        ],
+        [
+          -310.8,
+          10.08,
+          316.69
+        ],
+        [
+          -396.11,
+          13.16,
+          318.3
+        ],
+        [
+          -396.55,
+          12.43,
+          355.31
+        ],
+        [
+          -396.93,
+          12.47,
+          362.63
+        ],
+        [
+          -396.38,
+          12.53,
+          379.25
+        ],
+        [
+          -394.67,
+          12.55,
+          393.47
+        ],
+        [
+          -391.8,
+          12.56,
+          407.82
+        ],
+        [
+          -390.76,
+          12.58,
+          412.97
+        ],
+        [
+          -385.93,
+          12.57,
+          428.42
+        ],
+        [
+          -378.27,
+          12.53,
+          446.05
+        ]
+      ],
+      "reason": {
+        "en": "Dispatch the autonomous vehicle immediately after 119 authorization so it begins traveling from the farther standby point without delay.",
+        "ko": "119 승인 직후 외곽 대기 지점에 있는 무인차를 즉시 호출하여 대기 시간 없이 출발하도록 합니다."
+      },
+      "messageToResident": {
+        "en": "An autonomous vehicle is now on its way along the roads to your driveway. Please continue resting inside until it gets close.",
+        "ko": "무인차가 지금 도로를 따라 집 앞 진입로로 출발했습니다. 가까이 도착할 때까지 집 안에서 계속 편히 쉬고 계세요."
+      }
+    },
+    {
+      "stepIndex": 4,
+      "kind": "medical_contact",
+      "actorId": "medical_on_call_staff",
+      "actorLabel": {
+        "en": "On-Call Emergency Medical Staff (Goheung General Hospital)",
+        "ko": "당직 의료진 (고흥종합병원 응급실)"
+      },
+      "actionId": "on_call_staff",
+      "actionLabel": {
+        "en": "Connect with On-Call Emergency Medical Staff (Goheung General Hospital)",
+        "ko": "당직 의료진 (고흥종합병원 응급실) 연결"
+      },
+      "isSimulatedConnection": true,
+      "connectionBadge": {
+        "en": "Simulated Connection",
+        "ko": "가상 연결"
+      },
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 7.0,
+      "endSec": 32.0,
+      "durationSeconds": 25.0,
+      "distanceMeters": 0.0,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "Solo Resident's Home (Virtual · Model)",
+        "ko": "독거 주민의 집 (가상 인물 · 모형)"
+      },
+      "toLabel": {
+        "en": "Goheung General Hospital (24h ER)",
+        "ko": "고흥종합병원 (24시간 응급실)"
+      },
+      "path3d": [
+        [
+          -363.14,
+          12.1,
+          439.47
+        ],
+        [
+          1224.75,
+          30.94,
+          -1532.51
+        ]
+      ],
+      "reason": {
+        "en": "Advance notification to on-call hospital staff allows the emergency room team to prepare and reduces handover wait time upon arrival.",
+        "ko": "도착 전 당직 인력에게 미리 알리면 응급실 인계 준비 시간을 앞당겨 도착 후 대기 시간을 줄일 수 있습니다."
+      },
+      "messageToResident": {
+        "en": "We are also alerting the on-call hospital staff ahead of your arrival so the team is ready to welcome you quickly once you get there.",
+        "ko": "도착하는 즉시 원활한 안내를 받으실 수 있도록 병원 당직 인력에게 미리 소식을 전하고 있습니다."
+      }
+    },
+    {
+      "stepIndex": 5,
+      "kind": "product_action",
+      "actorId": "home_robot",
+      "actorLabel": {
+        "en": "Home Helper Robot",
+        "ko": "가정용 로봇"
+      },
+      "actionId": "open_door",
+      "actionLabel": {
+        "en": "Unlock and open the resident's front door",
+        "ko": "주민 집 현관문 열기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 8.0,
+      "endSec": 20.6,
+      "durationSeconds": 12.6,
+      "distanceMeters": 4.58,
+      "costKrw": 300,
+      "fromLabel": {
+        "en": "Resident Home Interior (Model)",
+        "ko": "주민의 집 안 (모형)"
+      },
+      "toLabel": {
+        "en": "Resident Front Door",
+        "ko": "주민의 집 현관문"
+      },
+      "path3d": [
+        [
+          -363.14,
+          12.1,
+          439.47
+        ],
+        [
+          -367.34,
+          12.22,
+          441.29
+        ]
+      ],
+      "reason": {
+        "en": "Prepare the front door from inside while the pickup vehicle is on the way, without bringing the resident outside into the night air.",
+        "ko": "픽업 차량이 이동하는 동안 주민을 야간 실외로 내보내지 않고 집 안에서 현관문을 미리 열어 이동을 준비합니다."
+      },
+      "messageToResident": {
+        "en": "The home helper robot is unlocking and opening your front door now. Please remain seated safely inside until the vehicle is almost here.",
+        "ko": "가정용 로봇이 지금 현관문을 잠금 해제하고 열어 두고 있습니다. 차량이 가까이 올 때까지 집 안에서 안전하게 앉아 계세요."
+      }
+    },
+    {
+      "stepIndex": 6,
+      "kind": "product_action",
+      "actorId": "home_robot",
+      "actorLabel": {
+        "en": "Home Helper Robot",
+        "ko": "가정용 로봇"
+      },
+      "actionId": "assist_walking",
+      "actionLabel": {
+        "en": "Support an ambulatory resident from indoors through the door to the driveway",
+        "ko": "걸을 수 있는 주민을 집 안에서 현관문·진입로까지 부축 이동"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 270.6,
+      "endSec": 295.1,
+      "durationSeconds": 24.5,
+      "distanceMeters": 16.5,
+      "costKrw": 300,
+      "fromLabel": {
+        "en": "Resident Home Interior (Model)",
+        "ko": "주민의 집 안 (모형)"
+      },
+      "toLabel": {
+        "en": "Resident Driveway Handoff Point",
+        "ko": "주민의 집 진입로 (차량 탑승 지점)"
+      },
+      "path3d": [
+        [
+          -363.14,
+          12.1,
+          439.47
+        ],
+        [
+          -367.34,
+          12.22,
+          441.29
+        ],
+        [
+          -378.27,
+          12.53,
+          446.05
+        ]
+      ],
+      "reason": {
+        "en": "Support the resident from indoors to the driveway timed with the en-route vehicle arrival so there is no outdoor waiting at night.",
+        "ko": "이동 중인 차량의 도착 시점에 맞춰 실내에서 진입로까지 보행을 지원하여 야간 실외 대기 없이 바로 탑승할 수 있게 합니다."
+      },
+      "messageToResident": {
+        "en": "When the vehicle is almost at your driveway, the home helper robot will gently support you as you walk slowly out the door so you do not have to wait outside in the night air.",
+        "ko": "차량이 진입로에 거의 도착할 무렵 가정용 로봇이 천천히 걸어 나오실 수 있도록 곁에서 안전하게 부축해 드립니다. 밤공기 속에서 밖에 서서 기다리실 필요가 없습니다."
+      }
+    },
+    {
+      "stepIndex": 7,
+      "kind": "product_action",
+      "actorId": "autonomous_car",
+      "actorLabel": {
+        "en": "Autonomous Vehicle",
+        "ko": "무인차"
+      },
+      "actionId": "transport_to_hospital",
+      "actionLabel": {
+        "en": "Transport an ambulatory resident on roads to the 24h emergency hospital",
+        "ko": "도로를 따라 24시간 응급 병원(고흥종합병원)까지 주민 이송"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 295.1,
+      "endSec": 609.1,
+      "durationSeconds": 314.0,
+      "distanceMeters": 2990.2,
+      "costKrw": 1948,
+      "fromLabel": {
+        "en": "Road in Front of Resident Driveway",
+        "ko": "주민의 집 진입로 앞 도로"
+      },
+      "toLabel": {
+        "en": "Goheung General Hospital (24h ER)",
+        "ko": "고흥종합병원 (24시간 응급실)"
+      },
+      "path3d": [
+        [
+          -378.27,
+          12.53,
+          446.05
+        ],
+        [
+          -385.93,
+          12.57,
+          428.42
+        ],
+        [
+          -390.76,
+          12.58,
+          412.97
+        ],
+        [
+          -391.8,
+          12.56,
+          407.82
+        ],
+        [
+          -394.67,
+          12.55,
+          393.47
+        ],
+        [
+          -396.38,
+          12.53,
+          379.25
+        ],
+        [
+          -396.93,
+          12.47,
+          362.63
+        ],
+        [
+          -396.55,
+          12.43,
+          355.31
+        ],
+        [
+          -396.11,
+          13.16,
+          318.3
+        ],
+        [
+          -310.8,
+          10.08,
+          316.69
+        ],
+        [
+          -309.67,
+          10.05,
+          316.1
+        ],
+        [
+          -307.6,
+          9.98,
+          314.03
+        ],
+        [
+          -307.0,
+          9.95,
+          311.66
+        ],
+        [
+          -307.68,
+          9.77,
+          267.82
+        ],
+        [
+          -294.12,
+          9.47,
+          267.89
+        ],
+        [
+          -289.02,
+          9.44,
+          267.92
+        ],
+        [
+          -251.3,
+          9.2,
+          268.11
+        ],
+        [
+          -248.34,
+          9.19,
+          268.15
+        ],
+        [
+          -214.63,
+          9.3,
+          268.67
+        ],
+        [
+          -77.04,
+          10.49,
+          270.72
+        ],
+        [
+          -32.09,
+          12.35,
+          271.39
+        ],
+        [
+          -11.34,
+          14.06,
+          281.14
+        ],
+        [
+          1.11,
+          14.12,
+          267.92
+        ],
+        [
+          11.89,
+          14.38,
+          256.19
+        ],
+        [
+          30.02,
+          14.96,
+          238.53
+        ],
+        [
+          39.59,
+          15.21,
+          229.37
+        ],
+        [
+          51.44,
+          15.49,
+          218.13
+        ],
+        [
+          65.36,
+          16.48,
+          206.14
+        ],
+        [
+          90.5,
+          16.69,
+          180.86
+        ],
+        [
+          106.69,
+          16.28,
+          163.98
+        ],
+        [
+          127.71,
+          16.08,
+          141.87
+        ],
+        [
+          149.62,
+          15.88,
+          118.76
+        ],
+        [
+          159.83,
+          16.4,
+          108.0
+        ],
+        [
+          187.96,
+          16.35,
+          75.7
+        ],
+        [
+          231.91,
+          16.8,
+          31.23
+        ],
+        [
+          243.46,
+          16.27,
+          19.62
+        ],
+        [
+          255.69,
+          14.76,
+          6.09
+        ],
+        [
+          274.14,
+          13.06,
+          -15.1
+        ],
+        [
+          296.09,
+          10.67,
+          -42.07
+        ],
+        [
+          327.15,
+          9.24,
+          -76.23
+        ],
+        [
+          331.33,
+          9.14,
+          -81.43
+        ],
+        [
+          332.66,
+          9.1,
+          -83.26
+        ],
+        [
+          334.7,
+          9.05,
+          -86.07
+        ],
+        [
+          342.55,
+          8.82,
+          -97.72
+        ],
+        [
+          347.1,
+          8.9,
+          -106.2
+        ],
+        [
+          350.04,
+          9.04,
+          -113.07
+        ],
+        [
+          352.52,
+          9.12,
+          -119.25
+        ],
+        [
+          356.44,
+          9.6,
+          -148.36
+        ],
+        [
+          357.18,
+          9.71,
+          -153.22
+        ],
+        [
+          357.02,
+          9.79,
+          -155.9
+        ],
+        [
+          356.07,
+          9.9,
+          -159.07
+        ],
+        [
+          367.92,
+          9.56,
+          -155.99
+        ],
+        [
+          378.04,
+          9.31,
+          -155.0
+        ],
+        [
+          396.58,
+          8.87,
+          -153.17
+        ],
+        [
+          404.23,
+          8.69,
+          -153.27
+        ],
+        [
+          410.93,
+          8.53,
+          -153.89
+        ],
+        [
+          417.77,
+          8.37,
+          -154.87
+        ],
+        [
+          451.82,
+          7.68,
+          -163.65
+        ],
+        [
+          463.61,
+          7.81,
+          -166.58
+        ],
+        [
+          470.24,
+          7.89,
+          -168.23
+        ],
+        [
+          477.86,
+          7.96,
+          -169.18
+        ],
+        [
+          520.44,
+          8.06,
+          -169.9
+        ],
+        [
+          527.37,
+          8.04,
+          -169.98
+        ],
+        [
+          531.67,
+          8.02,
+          -169.55
+        ],
+        [
+          536.19,
+          8.11,
+          -176.39
+        ],
+        [
+          546.88,
+          8.24,
+          -188.23
+        ],
+        [
+          564.06,
+          8.37,
+          -203.12
+        ],
+        [
+          580.1,
+          8.79,
+          -219.53
+        ],
+        [
+          582.61,
+          8.95,
+          -225.08
+        ],
+        [
+          585.44,
+          9.13,
+          -231.36
+        ],
+        [
+          593.84,
+          10.14,
+          -263.05
+        ],
+        [
+          598.39,
+          10.63,
+          -278.51
+        ],
+        [
+          602.87,
+          11.17,
+          -297.34
+        ],
+        [
+          607.14,
+          12.19,
+          -319.04
+        ],
+        [
+          614.97,
+          14.18,
+          -368.78
+        ],
+        [
+          620.12,
+          15.08,
+          -402.59
+        ],
+        [
+          621.79,
+          15.6,
+          -426.73
+        ],
+        [
+          628.53,
+          15.78,
+          -458.71
+        ],
+        [
+          633.14,
+          15.65,
+          -471.13
+        ],
+        [
+          635.47,
+          15.51,
+          -476.24
+        ],
+        [
+          651.41,
+          13.97,
+          -502.28
+        ],
+        [
+          654.64,
+          13.98,
+          -507.87
+        ],
+        [
+          667.24,
+          13.8,
+          -529.62
+        ],
+        [
+          669.24,
+          13.74,
+          -533.06
+        ],
+        [
+          704.92,
+          11.73,
+          -594.8
+        ],
+        [
+          720.5,
+          11.98,
+          -623.75
+        ],
+        [
+          726.59,
+          12.06,
+          -634.18
+        ],
+        [
+          731.86,
+          12.14,
+          -643.19
+        ],
+        [
+          736.21,
+          12.21,
+          -650.39
+        ],
+        [
+          744.93,
+          12.45,
+          -666.38
+        ],
+        [
+          769.13,
+          12.97,
+          -710.79
+        ],
+        [
+          778.05,
+          13.24,
+          -727.17
+        ],
+        [
+          795.01,
+          14.0,
+          -758.26
+        ],
+        [
+          798.16,
+          14.15,
+          -762.87
+        ],
+        [
+          802.17,
+          14.17,
+          -764.25
+        ],
+        [
+          807.9,
+          14.18,
+          -765.27
+        ],
+        [
+          814.45,
+          14.14,
+          -764.82
+        ],
+        [
+          828.82,
+          14.0,
+          -761.2
+        ],
+        [
+          850.23,
+          14.18,
+          -788.8
+        ],
+        [
+          926.38,
+          14.67,
+          -885.58
+        ],
+        [
+          933.9,
+          14.93,
+          -895.44
+        ],
+        [
+          943.25,
+          15.19,
+          -907.7
+        ],
+        [
+          988.87,
+          16.59,
+          -964.88
+        ],
+        [
+          997.94,
+          16.86,
+          -976.25
+        ],
+        [
+          1002.66,
+          17.08,
+          -983.03
+        ],
+        [
+          1030.99,
+          18.45,
+          -1023.62
+        ],
+        [
+          1034.01,
+          18.53,
+          -1027.95
+        ],
+        [
+          1044.73,
+          18.67,
+          -1045.21
+        ],
+        [
+          1051.99,
+          18.92,
+          -1056.9
+        ],
+        [
+          1080.75,
+          20.31,
+          -1106.48
+        ],
+        [
+          1095.19,
+          20.56,
+          -1131.65
+        ],
+        [
+          1104.42,
+          20.86,
+          -1150.8
+        ],
+        [
+          1105.3,
+          20.9,
+          -1152.89
+        ],
+        [
+          1121.04,
+          21.65,
+          -1190.42
+        ],
+        [
+          1149.34,
+          22.39,
+          -1257.89
+        ],
+        [
+          1173.51,
+          23.58,
+          -1316.23
+        ],
+        [
+          1185.07,
+          24.12,
+          -1345.06
+        ],
+        [
+          1189.95,
+          24.32,
+          -1360.95
+        ],
+        [
+          1191.89,
+          24.31,
+          -1364.8
+        ],
+        [
+          1199.41,
+          24.14,
+          -1379.97
+        ],
+        [
+          1210.36,
+          24.28,
+          -1404.47
+        ],
+        [
+          1164.43,
+          29.77,
+          -1423.97
+        ],
+        [
+          1161.48,
+          30.34,
+          -1426.34
+        ],
+        [
+          1159.82,
+          30.72,
+          -1428.29
+        ],
+        [
+          1158.33,
+          31.08,
+          -1430.03
+        ],
+        [
+          1156.25,
+          31.68,
+          -1433.41
+        ],
+        [
+          1153.83,
+          33.57,
+          -1448.13
+        ],
+        [
+          1142.2,
+          37.21,
+          -1452.02
+        ],
+        [
+          1156.84,
+          38.72,
+          -1496.52
+        ],
+        [
+          1152.69,
+          40.03,
+          -1500.63
+        ],
+        [
+          1149.34,
+          42.1,
+          -1510.19
+        ],
+        [
+          1163.02,
+          43.72,
+          -1547.63
+        ],
+        [
+          1185.76,
+          37.45,
+          -1540.35
+        ]
+      ],
+      "reason": {
+        "en": "Transport the resident along the road network from the driveway directly to Goheung General Hospital, which operates overnight emergency services.",
+        "ko": "야간 응급 진료가 가능한 고흥종합병원으로 진입로에서 도로망을 따라 주민을 신속하고 안전하게 이송합니다."
+      },
+      "messageToResident": {
+        "en": "Once you are comfortably seated in the autonomous vehicle, it will take you smoothly along the roads straight to Goheung General Hospital, where the emergency team is expecting you.",
+        "ko": "무인차에 편히 탑승하시면 도로를 따라 곧바로 고흥종합병원으로 안전하게 모셔다 드립니다. 병원 팀이 미리 준비하고 기다리고 있습니다."
+      }
+    },
+    {
+      "stepIndex": 8,
+      "kind": "hospital_handover",
+      "actorId": "hospital_handover",
+      "actorLabel": {
+        "en": "Goheung General Hospital (24h ER)",
+        "ko": "고흥종합병원 (24시간 응급실)"
+      },
+      "actionId": "er_handover_pre_notified",
+      "actionLabel": {
+        "en": "Emergency room handover (shortened by advance on-call notice)",
+        "ko": "응급실 의료진 인계 (당직 의료진 사전 알림으로 시간 단축)"
+      },
+      "isSimulatedConnection": true,
+      "connectionBadge": {
+        "en": "Simulated Connection",
+        "ko": "가상 연결"
+      },
+      "assumptionBadge": "assumption",
+      "assumptionNote": {
+        "en": "Hospital handover takes 45s when on-call staff are notified in advance vs 180s without advance notice (Assumption).",
+        "ko": "당직 의료진에게 미리 알린 경우 병원 인계 45초, 미리 알리지 않은 경우 180초 소요 (가정)."
+      },
+      "startSec": 609.1,
+      "endSec": 654.1,
+      "durationSeconds": 45.0,
+      "distanceMeters": 0.0,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "Goheung General Hospital (24h ER)",
+        "ko": "고흥종합병원 (24시간 응급실)"
+      },
+      "toLabel": {
+        "en": "Goheung General Hospital (24h ER)",
+        "ko": "고흥종합병원 (24시간 응급실)"
+      },
+      "path3d": [
+        [
+          1185.76,
+          37.45,
+          -1540.35
+        ]
+      ],
+      "reason": {
+        "en": "Hospital handover takes 45s when on-call staff are notified in advance vs 180s without advance notice (Assumption).",
+        "ko": "당직 의료진에게 미리 알린 경우 병원 인계 45초, 미리 알리지 않은 경우 180초 소요 (가정)."
+      },
+      "messageToResident": {
+        "en": "Pre-alerted emergency staff received you immediately upon arrival.",
+        "ko": "미리 연락받은 당직 의료진이 도착 즉시 신속하게 인계를 마쳤습니다."
+      }
+    }
+  ],
+  "rejectedAttempts": [],
+  "decisionLog": [
+    {
+      "seq": 1,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "accepted",
+      "toolName": "report_incident_scene",
+      "summary": {
+        "en": "Recorded non-diagnostic night alert summary",
+        "ko": "비진단 심야 이상 알림 상황 요약 작성"
+      },
+      "detail": "혼자 거주하는 주민의 집 안에서 건강 시계가 야간 이상 신호를 감지하여 몸 상태의 갑작스러운 변화를 알렸습니다. 주민은 보조를 받으면 천천히 걸을 수 있으며, 강풍으로 인해 드론 이륙은 불가능하고 무인차는 외곽 대기 지점에 있습니다. 야간 응급 의료기관으로 신속하고 안전하게 이동할 수 있도록 지원이 필요합니다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 2,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated medical contact '119' (20.0s, 0 KRW)",
+        "ko": "예상 시간·비용 조회: 119 구급상황실 (20.0초, 0원)"
+      },
+      "detail": "feasible=True, duration=20.0s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 3,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated medical contact 'on_call_staff' (25.0s, 0 KRW)",
+        "ko": "예상 시간·비용 조회: 당직 의료진 (고흥종합병원 응급실) (25.0초, 0원)"
+      },
+      "detail": "feasible=True, duration=25.0s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 4,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated autonomous_car.pickup_at_home -> feasible=True, 289.1s, 1903 KRW",
+        "ko": "예상 시간·비용 조회: 무인차 · pickup_at_home (가능=True, 289.1초, 1903원)"
+      },
+      "detail": "Requires 119 connection authorization before dispatch.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 5,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated home_robot.open_door -> feasible=True, 12.6s, 300 KRW",
+        "ko": "예상 시간·비용 조회: 가정용 로봇 · open_door (가능=True, 12.6초, 300원)"
+      },
+      "detail": "Unlocks and opens front door from inside without moving the resident outside.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 6,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated home_robot.assist_walking -> feasible=True, 28.5s, 300 KRW",
+        "ko": "예상 시간·비용 조회: 가정용 로봇 · assist_walking (가능=True, 28.5초, 300원)"
+      },
+      "detail": "Timed so the resident arrives at the driveway right as the vehicle arrives (0s outdoor night wait).",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 7,
+      "turn": 1,
+      "commonClockSec": 5.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated autonomous_car.transport_to_hospital -> feasible=True, 314.0s, 1948 KRW",
+        "ko": "예상 시간·비용 조회: 무인차 · transport_to_hospital (가능=True, 314.0초, 1948원)"
+      },
+      "detail": "Road route from resident driveway to Goheung General Hospital 24h ER.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 8,
+      "turn": 2,
+      "commonClockSec": 6.0,
+      "entryType": "accepted",
+      "toolName": "contact_medical_help",
+      "summary": {
+        "en": "Connected 119 (Simulated) -> autonomous vehicle transfer authorized",
+        "ko": "119 구급상황실 연결(가상 연결) → 무인차 이송 허용 판정"
+      },
+      "detail": "[5.0s -> 25.0s]",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 2
+    },
+    {
+      "seq": 9,
+      "turn": 3,
+      "commonClockSec": 7.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched autonomous_car.pickup_at_home [6.0s -> 295.1s]",
+        "ko": "무인차 실행: 호출 시 도로를 따라 주민 집 진입로 앞까지 오기 [6.0초 → 295.1초]"
+      },
+      "detail": "distance=2810.58m, duration=289.1s, cost=1903 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 3
+    },
+    {
+      "seq": 10,
+      "turn": 4,
+      "commonClockSec": 8.0,
+      "entryType": "accepted",
+      "toolName": "contact_medical_help",
+      "summary": {
+        "en": "Alerted on-call ER staff (Simulated) -> handover shortened (180.0s -> 45.0s)",
+        "ko": "고흥종합병원 당직 의료진 사전 알림(가상 연결) → 병원 인계 시간 단축 (180초 → 45초, 가정)"
+      },
+      "detail": "[7.0s -> 32.0s]",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 4
+    },
+    {
+      "seq": 11,
+      "turn": 4,
+      "commonClockSec": 9.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched home_robot.open_door [8.0s -> 20.6s]",
+        "ko": "가정용 로봇 실행: 주민 집 현관문 열기 [8.0초 → 20.6초]"
+      },
+      "detail": "duration=12.6s, cost=300 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 5
+    },
+    {
+      "seq": 12,
+      "turn": 5,
+      "commonClockSec": 10.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched home_robot.assist_walking [270.6s -> 295.1s]",
+        "ko": "가정용 로봇 실행: 걸을 수 있는 주민을 집 안에서 현관문·진입로까지 부축 이동 [270.6초 → 295.1초]"
+      },
+      "detail": "duration=24.5s, cost=300 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 6
+    },
+    {
+      "seq": 13,
+      "turn": 6,
+      "commonClockSec": 11.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched autonomous_car.transport_to_hospital [295.1s -> 609.1s]",
+        "ko": "무인차 실행: 도로를 따라 24시간 응급 병원(고흥종합병원)까지 주민 이송 [295.1초 → 609.1초]"
+      },
+      "detail": "distance=2990.2m, duration=314.0s, cost=1948 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 7
+    },
+    {
+      "seq": 14,
+      "turn": 7,
+      "commonClockSec": 654.1,
+      "entryType": "accepted",
+      "toolName": "finish_assistance",
+      "summary": {
+        "en": "Completed hospital handover (45.0s, preNotified=True)",
+        "ko": "응급실 인계 및 상황 종료 (45.0초, 사전알림=True)"
+      },
+      "detail": "totalElapsedSeconds=654.1s, totalCostKrw=4451 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 8
+    }
+  ],
+  "totalElapsedSeconds": 654.1,
+  "totalCostKrw": 4451,
+  "handoverDurationSeconds": 45.0,
+  "onCallPreNotified": true,
+  "qaSummary": {
+    "allPassed": true,
+    "capabilitiesValid": true,
+    "trajectoriesValid": true,
+    "housesOffRoadsValid": true,
+    "commonClockValid": true,
+    "noMedicalDiagnosisValid": true,
+    "nonEssentialNoDelayValid": true,
+    "connected119BeforeMoveValid": true,
+    "conditionRulesValid": true,
+    "handoverSpeedupValid": true,
+    "residentNoOutdoorWaitValid": true,
+    "violations": []
+  }
+}

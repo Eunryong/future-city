@@ -28,8 +28,31 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Get Bootstrap */
+        /**
+         * Get Bootstrap
+         * @description Load map, terrain, products, scenario list, and saved replay ONLY — NEVER calls Gemini.
+         */
         get: operations["get_bootstrap_api_bootstrap_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/replay": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Saved Replay
+         * @description Return the saved verified Gemini run for a scenario without invoking Gemini.
+         */
+        get: operations["get_saved_replay_api_replay_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -47,7 +70,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Post Simulate */
+        /**
+         * Post Simulate
+         * @description Invoked ONLY when the user explicitly clicks 'Run Village AI'.
+         */
         post: operations["post_simulate_api_simulate_post"];
         delete?: never;
         options?: never;
@@ -59,14 +85,43 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AmbulancePolicy */
+        AmbulancePolicy: {
+            /** Originpoiid */
+            originPoiId: string;
+            /** Originroadnodeid */
+            originRoadNodeId: string;
+            /** Originfoundinosm */
+            originFoundInOsm: boolean;
+            /**
+             * Originbasis
+             * @enum {string}
+             */
+            originBasis: "fact" | "plan" | "assumption";
+            originNote: components["schemas"]["LocalizedText"];
+            /** Speedkmh */
+            speedKmh: number;
+            /**
+             * Speedbasis
+             * @enum {string}
+             */
+            speedBasis: "fact" | "plan" | "assumption";
+            /** Stretcherboardingseconds */
+            stretcherBoardingSeconds: number;
+            /** Costkrw */
+            costKrw: number;
+        };
         /** BootstrapResponse */
         BootstrapResponse: {
             region: components["schemas"]["RegionMeta"];
             scenario: components["schemas"]["ScenarioConfig"];
+            /** Availablescenarios */
+            availableScenarios: components["schemas"]["ScenarioSummaryItem"][];
             /** Products */
             products: components["schemas"]["ProductSpec"][];
             map: components["schemas"]["RegionMapData"];
             terrain: components["schemas"]["TerrainData"];
+            savedReplay?: components["schemas"]["SimulationResponse"] | null;
         };
         /** BuildingBox */
         BuildingBox: {
@@ -95,6 +150,14 @@ export interface components {
             /** Heightmeters */
             heightMeters: number;
         };
+        /** CarStandbyCondition */
+        CarStandbyCondition: {
+            /** Roadnodeid */
+            roadNodeId: string;
+            label: components["schemas"]["LocalizedText"];
+            /** Isfartheroutpost */
+            isFartherOutpost: boolean;
+        };
         /** CostModeSpec */
         CostModeSpec: {
             /** Perusekrw */
@@ -109,17 +172,58 @@ export interface components {
             basis: "fact" | "plan" | "assumption";
             source?: components["schemas"]["SourceLink"] | null;
         };
+        /** DecisionLogEntry */
+        DecisionLogEntry: {
+            /** Seq */
+            seq: number;
+            /** Turn */
+            turn: number;
+            /** Commonclocksec */
+            commonClockSec: number;
+            /**
+             * Entrytype
+             * @enum {string}
+             */
+            entryType: "estimate" | "accepted" | "rejected";
+            /** Toolname */
+            toolName: string;
+            summary: components["schemas"]["LocalizedText"];
+            /** Detail */
+            detail: string;
+            /**
+             * Isredecisionafterrejection
+             * @default false
+             */
+            isRedecisionAfterRejection: boolean;
+            /** Linkedstepindex */
+            linkedStepIndex?: number | null;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /** HandoverPolicy */
+        HandoverPolicy: {
+            /** Prenotifiedseconds */
+            preNotifiedSeconds: number;
+            /** Unnotifiedseconds */
+            unnotifiedSeconds: number;
+            /**
+             * Basis
+             * @enum {string}
+             */
+            basis: "fact" | "plan" | "assumption";
+            note: components["schemas"]["LocalizedText"];
+        };
         /** HealthResponse */
         HealthResponse: {
             /** Ok */
             ok: boolean;
-            /** Geminikeyconfigured */
-            geminiKeyConfigured: boolean;
+            /** Geminiconfigured */
+            geminiConfigured: boolean;
+            /** Vertexenterprisemode */
+            vertexEnterpriseMode: boolean;
             /** Configuredmodel */
             configuredModel: string;
         };
@@ -300,6 +404,11 @@ export interface components {
         ProductCapability: {
             /** Actionid */
             actionId: string;
+            /**
+             * Essentialfordeparture
+             * @default true
+             */
+            essentialForDeparture: boolean;
             label: components["schemas"]["LocalizedText"];
         };
         /** ProductLimitation */
@@ -348,6 +457,16 @@ export interface components {
             commonClockValid: boolean;
             /** Nomedicaldiagnosisvalid */
             noMedicalDiagnosisValid: boolean;
+            /** Nonessentialnodelayvalid */
+            nonEssentialNoDelayValid: boolean;
+            /** Connected119Beforemovevalid */
+            connected119BeforeMoveValid: boolean;
+            /** Conditionrulesvalid */
+            conditionRulesValid: boolean;
+            /** Handoverspeedupvalid */
+            handoverSpeedupValid: boolean;
+            /** Residentnooutdoorwaitvalid */
+            residentNoOutdoorWaitValid: boolean;
             /** Violations */
             violations: string[];
         };
@@ -393,6 +512,8 @@ export interface components {
         RejectedAttempt: {
             /** Turn */
             turn: number;
+            /** Commonclocksec */
+            commonClockSec: number;
             /** Toolname */
             toolName: string;
             /** Rawarguments */
@@ -438,10 +559,25 @@ export interface components {
             /** Z */
             z: number;
         };
+        /** ScenarioConditions */
+        ScenarioConditions: {
+            /** Canwalkwithassist */
+            canWalkWithAssist: boolean;
+            mobilitySummary: components["schemas"]["LocalizedText"];
+            /** Droneallowed */
+            droneAllowed: boolean;
+            weatherSummary: components["schemas"]["LocalizedText"];
+            carStandby: components["schemas"]["CarStandbyCondition"];
+        };
         /** ScenarioConfig */
         ScenarioConfig: {
             /** Scenarioid */
             scenarioId: string;
+            /**
+             * Conditioncode
+             * @enum {string}
+             */
+            conditionCode: "A" | "B" | "C";
             /** Regionid */
             regionId: string;
             /** Year */
@@ -459,12 +595,16 @@ export interface components {
             /** Localclocklabel */
             localClockLabel: string;
             title: components["schemas"]["LocalizedText"];
+            conditionBadge: components["schemas"]["LocalizedText"];
             /** Ispost2027Prediction */
             isPost2027Prediction: boolean;
             predictionBanner: components["schemas"]["LocalizedText"];
             predictionReasons: components["schemas"]["PredictionReasons"];
             resident: components["schemas"]["ResidentProfile"];
+            conditions: components["schemas"]["ScenarioConditions"];
             hubs: components["schemas"]["ScenarioHubs"];
+            ambulancePolicy: components["schemas"]["AmbulancePolicy"];
+            handoverPolicy: components["schemas"]["HandoverPolicy"];
             /** Medicalcontacts */
             medicalContacts: components["schemas"]["MedicalContactSpec"][];
             /** Maxgeminiturns */
@@ -480,6 +620,22 @@ export interface components {
             droneHubPoiId: string;
             /** Excludednightpoiids */
             excludedNightPoiIds: string[];
+        };
+        /** ScenarioSummaryItem */
+        ScenarioSummaryItem: {
+            /** Scenarioid */
+            scenarioId: string;
+            /**
+             * Conditioncode
+             * @enum {string}
+             */
+            conditionCode: "A" | "B" | "C";
+            conditionBadge: components["schemas"]["LocalizedText"];
+            mobilitySummary: components["schemas"]["LocalizedText"];
+            weatherSummary: components["schemas"]["LocalizedText"];
+            carStandbyLabel: components["schemas"]["LocalizedText"];
+            /** Hassavedreplay */
+            hasSavedReplay: boolean;
         };
         /** SimulateRequest */
         SimulateRequest: {
@@ -501,19 +657,19 @@ export interface components {
             versionMode: "ideal" | "reality";
             /**
              * Scenarioid
-             * @default goheung_2035_ideal_night_illness
+             * @default goheung_2035_ideal_night_a
              */
             scenarioId: string;
-            /**
-             * Forcereplay
-             * @default false
-             */
-            forceReplay: boolean;
         };
         /** SimulationResponse */
         SimulationResponse: {
             /** Scenarioid */
             scenarioId: string;
+            /**
+             * Conditioncode
+             * @enum {string}
+             */
+            conditionCode: "A" | "B" | "C";
             /** Regionid */
             regionId: string;
             /** Year */
@@ -527,9 +683,16 @@ export interface components {
              * Executionsource
              * @enum {string}
              */
-            executionSource: "live_gemini" | "saved_replay";
+            executionSource: "live_gemini" | "saved_gemini_replay" | "deterministic_test_fixture";
+            /** Savedfromlivegemini */
+            savedFromLiveGemini: boolean;
             /** Modelused */
             modelUsed: string;
+            /** Executedatdate */
+            executedAtDate?: string | null;
+            /** Executedatiso */
+            executedAtIso?: string | null;
+            tokenUsage?: components["schemas"]["TokenUsage"];
             /** Fallbackreason */
             fallbackReason?: string | null;
             incidentSummary: components["schemas"]["LocalizedText"];
@@ -538,10 +701,16 @@ export interface components {
             steps: components["schemas"]["SimulationStep"][];
             /** Rejectedattempts */
             rejectedAttempts: components["schemas"]["RejectedAttempt"][];
+            /** Decisionlog */
+            decisionLog: components["schemas"]["DecisionLogEntry"][];
             /** Totalelapsedseconds */
             totalElapsedSeconds: number;
             /** Totalcostkrw */
             totalCostKrw: number;
+            /** Handoverdurationseconds */
+            handoverDurationSeconds: number;
+            /** Oncallprenotified */
+            onCallPreNotified: boolean;
             qaSummary: components["schemas"]["QaVerificationSummary"];
         };
         /** SimulationStep */
@@ -552,7 +721,7 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "product_action" | "medical_contact";
+            kind: "product_action" | "medical_contact" | "ambulance_dispatch" | "hospital_handover";
             /** Actorid */
             actorId: string;
             actorLabel: components["schemas"]["LocalizedText"];
@@ -562,6 +731,9 @@ export interface components {
             /** Issimulatedconnection */
             isSimulatedConnection: boolean;
             connectionBadge?: components["schemas"]["LocalizedText"] | null;
+            /** Assumptionbadge */
+            assumptionBadge?: ("fact" | "plan" | "assumption") | null;
+            assumptionNote?: components["schemas"]["LocalizedText"] | null;
             /** Startsec */
             startSec: number;
             /** Endsec */
@@ -632,6 +804,34 @@ export interface components {
             /** Resolutionmeters */
             resolutionMeters: number;
         };
+        /** TokenUsage */
+        TokenUsage: {
+            /**
+             * Inputtokens
+             * @default 0
+             */
+            inputTokens: number;
+            /**
+             * Outputtokens
+             * @default 0
+             */
+            outputTokens: number;
+            /**
+             * Thoughttokens
+             * @default 0
+             */
+            thoughtTokens: number;
+            /**
+             * Totaltokens
+             * @default 0
+             */
+            totalTokens: number;
+            /**
+             * Turncount
+             * @default 0
+             */
+            turnCount: number;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -700,6 +900,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["BootstrapResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_saved_replay_api_replay_get: {
+        parameters: {
+            query?: {
+                scenarioId?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SimulationResponse"];
                 };
             };
             /** @description Validation Error */

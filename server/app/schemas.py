@@ -5,7 +5,9 @@ from pydantic import BaseModel, Field
 
 EpistemicBasis = Literal["fact", "plan", "assumption"]
 VersionMode = Literal["ideal", "reality"]
-StepKind = Literal["product_action", "medical_contact"]
+ConditionCode = Literal["A", "B", "C"]
+StepKind = Literal["product_action", "medical_contact", "ambulance_dispatch", "hospital_handover"]
+ExecutionSource = Literal["live_gemini", "saved_gemini_replay", "deterministic_test_fixture"]
 
 
 class LocalizedText(BaseModel):
@@ -155,6 +157,7 @@ class TerrainData(BaseModel):
 
 class ProductCapability(BaseModel):
     actionId: str
+    essentialForDeparture: bool = True
     label: LocalizedText
 
 
@@ -248,11 +251,44 @@ class ResidentProfile(BaseModel):
     houseId: str
 
 
+class CarStandbyCondition(BaseModel):
+    roadNodeId: str
+    label: LocalizedText
+    isFartherOutpost: bool
+
+
+class ScenarioConditions(BaseModel):
+    canWalkWithAssist: bool
+    mobilitySummary: LocalizedText
+    droneAllowed: bool
+    weatherSummary: LocalizedText
+    carStandby: CarStandbyCondition
+
+
 class ScenarioHubs(BaseModel):
     nightHospitalPoiId: str
     autonomousCarStandbyPoiId: str
     droneHubPoiId: str
     excludedNightPoiIds: list[str]
+
+
+class AmbulancePolicy(BaseModel):
+    originPoiId: str
+    originRoadNodeId: str
+    originFoundInOsm: bool
+    originBasis: EpistemicBasis
+    originNote: LocalizedText
+    speedKmh: float
+    speedBasis: EpistemicBasis
+    stretcherBoardingSeconds: float
+    costKrw: int
+
+
+class HandoverPolicy(BaseModel):
+    preNotifiedSeconds: float
+    unnotifiedSeconds: float
+    basis: EpistemicBasis
+    note: LocalizedText
 
 
 class MedicalContactSpec(BaseModel):
@@ -265,42 +301,62 @@ class MedicalContactSpec(BaseModel):
 
 class ScenarioConfig(BaseModel):
     scenarioId: str
+    conditionCode: ConditionCode
     regionId: str
     year: int
     versionMode: VersionMode
     timeOfDay: Literal["night", "day"]
     localClockLabel: str
     title: LocalizedText
+    conditionBadge: LocalizedText
     isPost2027Prediction: bool
     predictionBanner: LocalizedText
     predictionReasons: PredictionReasons
     resident: ResidentProfile
+    conditions: ScenarioConditions
     hubs: ScenarioHubs
+    ambulancePolicy: AmbulancePolicy
+    handoverPolicy: HandoverPolicy
     medicalContacts: list[MedicalContactSpec]
     maxGeminiTurns: int
 
 
-class BootstrapResponse(BaseModel):
-    region: RegionMeta
-    scenario: ScenarioConfig
-    products: list[ProductSpec]
-    map: RegionMapData
-    terrain: TerrainData
-
-
-class SimulateRequest(BaseModel):
-    regionId: str = Field(default="goheung")
-    year: int = Field(default=2035)
-    versionMode: VersionMode = Field(default="ideal")
-    scenarioId: str = Field(default="goheung_2035_ideal_night_illness")
-    forceReplay: bool = Field(default=False)
+class ScenarioSummaryItem(BaseModel):
+    scenarioId: str
+    conditionCode: ConditionCode
+    conditionBadge: LocalizedText
+    mobilitySummary: LocalizedText
+    weatherSummary: LocalizedText
+    carStandbyLabel: LocalizedText
+    hasSavedReplay: bool
 
 
 class RejectedAttempt(BaseModel):
     turn: int
+    commonClockSec: float
     toolName: str
     rawArguments: dict[str, str | int | float | bool | None]
     reason: str
+
+
+class DecisionLogEntry(BaseModel):
+    seq: int
+    turn: int
+    commonClockSec: float
+    entryType: Literal["estimate", "accepted", "rejected"]
+    toolName: str
+    summary: LocalizedText
+    detail: str
+    isRedecisionAfterRejection: bool = False
+    linkedStepIndex: int | None = None
+
+
+class TokenUsage(BaseModel):
+    inputTokens: int = 0
+    outputTokens: int = 0
+    thoughtTokens: int = 0
+    totalTokens: int = 0
+    turnCount: int = 0
 
 
 class SimulationStep(BaseModel):
@@ -312,6 +368,8 @@ class SimulationStep(BaseModel):
     actionLabel: LocalizedText
     isSimulatedConnection: bool
     connectionBadge: LocalizedText | None = None
+    assumptionBadge: EpistemicBasis | None = None
+    assumptionNote: LocalizedText | None = None
     startSec: float
     endSec: float
     durationSeconds: float
@@ -331,27 +389,58 @@ class QaVerificationSummary(BaseModel):
     housesOffRoadsValid: bool
     commonClockValid: bool
     noMedicalDiagnosisValid: bool
+    nonEssentialNoDelayValid: bool
+    connected119BeforeMoveValid: bool
+    conditionRulesValid: bool
+    handoverSpeedupValid: bool
+    residentNoOutdoorWaitValid: bool
     violations: list[str]
 
 
 class SimulationResponse(BaseModel):
     scenarioId: str
+    conditionCode: ConditionCode
     regionId: str
     year: int
     versionMode: VersionMode
-    executionSource: Literal["live_gemini", "saved_replay"]
+    executionSource: ExecutionSource
+    savedFromLiveGemini: bool
     modelUsed: str
+    executedAtDate: str | None = None
+    executedAtIso: str | None = None
+    tokenUsage: TokenUsage = Field(default_factory=TokenUsage)
     fallbackReason: str | None = None
     incidentSummary: LocalizedText
     closingMessage: LocalizedText
     steps: list[SimulationStep]
     rejectedAttempts: list[RejectedAttempt]
+    decisionLog: list[DecisionLogEntry]
     totalElapsedSeconds: float
     totalCostKrw: int
+    handoverDurationSeconds: float
+    onCallPreNotified: bool
     qaSummary: QaVerificationSummary
+
+
+class BootstrapResponse(BaseModel):
+    region: RegionMeta
+    scenario: ScenarioConfig
+    availableScenarios: list[ScenarioSummaryItem]
+    products: list[ProductSpec]
+    map: RegionMapData
+    terrain: TerrainData
+    savedReplay: SimulationResponse | None = None
+
+
+class SimulateRequest(BaseModel):
+    regionId: str = Field(default="goheung")
+    year: int = Field(default=2035)
+    versionMode: VersionMode = Field(default="ideal")
+    scenarioId: str = Field(default="goheung_2035_ideal_night_a")
 
 
 class HealthResponse(BaseModel):
     ok: bool
-    geminiKeyConfigured: bool
+    geminiConfigured: bool
+    vertexEnterpriseMode: bool
     configuredModel: str

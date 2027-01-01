@@ -11,9 +11,18 @@ from .schemas import (
     RegionMapData,
     RegionMeta,
     ScenarioConfig,
+    ScenarioSummaryItem,
     SimulationResponse,
     TerrainData,
 )
+
+LEGACY_SCENARIO_ALIASES = {
+    "goheung_2035_ideal_night_illness": "goheung_2035_ideal_night_a",
+}
+
+
+def resolve_scenario_id(scenario_id: str) -> str:
+    return LEGACY_SCENARIO_ALIASES.get(scenario_id, scenario_id)
 
 
 def _read_json(path: Path) -> dict:
@@ -47,11 +56,36 @@ def load_region_terrain(region_id: str) -> TerrainData:
     return TerrainData.model_validate(_read_json(DATA_DIR / "regions" / region_id / "terrain.json"))
 
 
-@lru_cache(maxsize=16)
 def load_scenario(scenario_id: str) -> ScenarioConfig:
-    return ScenarioConfig.model_validate(_read_json(DATA_DIR / "scenarios" / f"{scenario_id}.json"))
+    resolved = resolve_scenario_id(scenario_id)
+    return ScenarioConfig.model_validate(_read_json(DATA_DIR / "scenarios" / f"{resolved}.json"))
 
 
-def load_saved_replay(scenario_id: str) -> SimulationResponse:
-    path = DATA_DIR / "replays" / f"{scenario_id}.json"
+def list_scenarios_for_region(region_id: str, year: int, version_mode: str) -> list[ScenarioSummaryItem]:
+    items: list[ScenarioSummaryItem] = []
+    scenarios_dir = DATA_DIR / "scenarios"
+    for p in sorted(scenarios_dir.glob("*.json")):
+        cfg = ScenarioConfig.model_validate(_read_json(p))
+        if cfg.regionId == region_id and cfg.year == year and cfg.versionMode == version_mode:
+            replay_path = DATA_DIR / "replays" / f"{cfg.scenarioId}.json"
+            items.append(
+                ScenarioSummaryItem(
+                    scenarioId=cfg.scenarioId,
+                    conditionCode=cfg.conditionCode,
+                    conditionBadge=cfg.conditionBadge,
+                    mobilitySummary=cfg.conditions.mobilitySummary,
+                    weatherSummary=cfg.conditions.weatherSummary,
+                    carStandbyLabel=cfg.conditions.carStandby.label,
+                    hasSavedReplay=replay_path.exists(),
+                )
+            )
+    items.sort(key=lambda x: x.conditionCode)
+    return items
+
+
+def load_saved_replay_if_exists(scenario_id: str) -> SimulationResponse | None:
+    resolved = resolve_scenario_id(scenario_id)
+    path = DATA_DIR / "replays" / f"{resolved}.json"
+    if not path.exists():
+        return None
     return SimulationResponse.model_validate(_read_json(path))
