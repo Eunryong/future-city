@@ -1,0 +1,22 @@
+# Secrets — GEMINI_API_KEY must stay in server environment variables only
+.env
+.env.*
+!.env.example
+
+# Frontend
+node_modules/
+dist/
+coverage/
+
+# Python / FastAPI server
+.venv/
+server/.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+
+# OS & build caches
+.DS_Store
+.cache_geo/
+
