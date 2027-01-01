@@ -51,7 +51,7 @@ function samplePolylineAtProgress(path3d: number[][], progress01: number): { pos
 }
 
 /**
- * Simple logo-free geometric 3D models for all 4 catalog products + simulated medical links.
+ * Simple logo-free geometric 3D models for all 4 catalog products + 119 ambulance + simulated medical links.
  * Driven strictly by server-returned SimulationStep trajectories on the common clock.
  */
 export class ProductActorsGroup {
@@ -65,6 +65,7 @@ export class ProductActorsGroup {
   private readonly rotorMeshes: THREE.Mesh[] = [];
   private readonly reliefKitBox: THREE.Mesh;
   private readonly autonomousCar: THREE.Group;
+  private readonly ambulance119: THREE.Group;
   private readonly commArc119: THREE.Line;
   private readonly commArcStaff: THREE.Line;
 
@@ -86,7 +87,7 @@ export class ProductActorsGroup {
     this.watchRing = new THREE.Mesh(watchGeo, watchMat);
     this.root.add(this.watchRing);
 
-    // 2. Home Helper Robot: logo-free geometric capsule + sphere head (mint-ivory)
+    // 2. Home Helper Robot: logo-free geometric capsule + sphere head
     this.homeRobot = new THREE.Group();
     const bodyMesh = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.65, 1.2, 8, 16),
@@ -101,7 +102,7 @@ export class ProductActorsGroup {
     this.homeRobot.add(bodyMesh, headMesh);
     this.root.add(this.homeRobot);
 
-    // Virtual Resident simple geometric figure (warm ivory cylinder + sphere)
+    // Virtual Resident simple geometric figure
     this.residentAvatar = new THREE.Group();
     const resBody = new THREE.Mesh(
       new THREE.CapsuleGeometry(0.58, 1.1, 8, 14),
@@ -148,7 +149,6 @@ export class ProductActorsGroup {
     this.droneGroup.add(droneBeacon);
     this.root.add(this.droneGroup);
 
-    // Delivered parcel sitting on driveway once dropped
     this.reliefKitBox = new THREE.Mesh(
       new THREE.BoxGeometry(1.15, 0.85, 1.15),
       new THREE.MeshStandardMaterial({ color: 0xf09c52, emissive: 0x4d2808, roughness: 0.4 }),
@@ -173,7 +173,25 @@ export class ProductActorsGroup {
     this.autonomousCar.add(chassis, cabin, headLight);
     this.root.add(this.autonomousCar);
 
-    // 5. Simulated Medical Connection Arcs (119 & On-Call Staff)
+    // 5. 119 Ambulance: simple geometric white emergency box van + coral beacon bar
+    this.ambulance119 = new THREE.Group();
+    const ambBody = new THREE.Mesh(
+      new THREE.BoxGeometry(2.8, 2.3, 5.6),
+      new THREE.MeshStandardMaterial({ color: 0xf2f6fb, roughness: 0.3, emissive: 0x1f2836 }),
+    );
+    ambBody.position.y = 1.45;
+    const ambBar = new THREE.Mesh(
+      new THREE.BoxGeometry(1.9, 0.35, 0.8),
+      new THREE.MeshBasicMaterial({ color: 0xf0786c }),
+    );
+    ambBar.position.set(0, 2.78, 1.4);
+    const ambLight = new THREE.PointLight(0xf0786c, 32, 52);
+    ambLight.position.set(0, 3.1, 1.4);
+    this.ambulance119.add(ambBody, ambBar, ambLight);
+    this.ambulance119.visible = false;
+    this.root.add(this.ambulance119);
+
+    // 6. Simulated Medical Connection Arcs (119 & On-Call Staff)
     this.commArc119 = this.buildArc(
       residentHouse.interiorPoint,
       [standbyPoi.x, standbyPoi.y + 8, standbyPoi.z],
@@ -223,8 +241,19 @@ export class ProductActorsGroup {
     const pad = this.hospitalPoi.dronePadPoint;
     this.droneGroup.position.set(pad[0], pad[1] + 0.8, pad[2]);
 
-    const sb = this.standbyPoi.roadPoint;
+    // Position car at first car step's origin (handles farther outpost in Case C cleanly!)
+    const firstCarStep = this.steps.find((s) => s.actorId === 'autonomous_car' && s.path3d.length > 0);
+    const sb = firstCarStep ? firstCarStep.path3d[0] : this.standbyPoi.roadPoint;
     this.autonomousCar.position.set(sb[0], sb[1], sb[2]);
+
+    const hasAmb = this.steps.some((s) => s.kind === 'ambulance_dispatch');
+    this.ambulance119.visible = hasAmb;
+    if (hasAmb) {
+      const firstAmb = this.steps.find((s) => s.kind === 'ambulance_dispatch' && s.path3d.length > 0);
+      const ab = firstAmb ? firstAmb.path3d[0] : this.standbyPoi.roadPoint;
+      this.ambulance119.position.set(ab[0], ab[1], ab[2]);
+    }
+
     this.reliefKitBox.visible = false;
     this.commArc119.visible = false;
     this.commArcStaff.visible = false;
@@ -238,10 +267,15 @@ export class ProductActorsGroup {
     }
 
     for (const step of steps) {
-      if (step.kind !== 'product_action' || step.path3d.length < 2) continue;
+      if ((step.kind !== 'product_action' && step.kind !== 'ambulance_dispatch') || step.path3d.length < 2) {
+        continue;
+      }
       let color = 0xf0b45a;
       let lift = 0.65;
-      if (step.actorId === 'delivery_drone') {
+      if (step.kind === 'ambulance_dispatch') {
+        color = 0xf0786c;
+        lift = 0.72;
+      } else if (step.actorId === 'delivery_drone') {
         color = 0x5ec2e6;
         lift = 0.0;
       } else if (step.actorId === 'home_robot') {
@@ -255,26 +289,18 @@ export class ProductActorsGroup {
     }
   }
 
-  /**
-   * Updates all 3D product positions simultaneously at `clockSec` on the common simulation clock.
-   * Returns the world position of the currently featured moving actor for optional camera follow.
-   */
   public updateAtClock(clockSec: number, animPhase: number): THREE.Vector3 | null {
     this.resetIdlePositions();
 
-    // Pulse watch ring during initial alert and gently afterwards
     const watchPulse = 1 + Math.sin(animPhase * 5) * (clockSec <= 12 ? 0.32 : 0.08);
     this.watchRing.scale.set(watchPulse, 1, watchPulse);
 
-    // Spin drone rotors
     for (const r of this.rotorMeshes) {
       r.rotation.y = animPhase * 18;
     }
 
     let followTarget: THREE.Vector3 | null = null;
 
-    // Evaluate steps in chronological order so sequential steps for the same actor compose cleanly,
-    // while simultaneous steps across different actors all update concurrently!
     for (const step of this.steps) {
       if (step.kind === 'medical_contact') {
         const active = clockSec >= step.startSec && clockSec <= step.endSec + 18;
@@ -282,12 +308,28 @@ export class ProductActorsGroup {
         if (step.actionId === 'on_call_staff') this.commArcStaff.visible = active;
         continue;
       }
+      if (step.kind === 'hospital_handover') {
+        continue;
+      }
 
       const dur = Math.max(0.1, step.endSec - step.startSec);
       const progress = clockSec <= step.startSec ? 0 : clockSec >= step.endSec ? 1 : (clockSec - step.startSec) / dur;
       const isActive = clockSec >= step.startSec && clockSec <= step.endSec;
 
-      if (step.actorId === 'home_robot' && clockSec >= step.startSec) {
+      if (step.kind === 'ambulance_dispatch' && clockSec >= step.startSec) {
+        this.ambulance119.visible = true;
+        const { pos, tangent } = samplePolylineAtProgress(step.path3d, progress);
+        this.ambulance119.position.copy(pos);
+        this.ambulance119.lookAt(pos.clone().add(tangent));
+        if (step.actionId === 'ambulance_to_hospital') {
+          this.residentAvatar.visible = false;
+          if (clockSec >= step.endSec) {
+            this.residentAvatar.visible = true;
+            this.residentAvatar.position.set(pos.x + 2.4, pos.y, pos.z);
+          }
+        }
+        if (isActive) followTarget = pos.clone();
+      } else if (step.actorId === 'home_robot' && clockSec >= step.startSec) {
         const { pos, tangent } = samplePolylineAtProgress(step.path3d, progress);
         this.homeRobot.position.copy(pos);
         this.homeRobot.lookAt(pos.clone().add(tangent));
@@ -318,7 +360,7 @@ export class ProductActorsGroup {
         this.autonomousCar.lookAt(pos.clone().add(tangent));
 
         if (step.actionId === 'transport_to_hospital') {
-          this.residentAvatar.visible = false; // Resident is aboard the autonomous vehicle
+          this.residentAvatar.visible = false;
           if (clockSec >= step.endSec) {
             this.residentAvatar.visible = true;
             this.residentAvatar.position.set(pos.x + 2.2, pos.y, pos.z);

@@ -12,9 +12,12 @@ import type { CameraPreset } from '../scene/VillageScene';
 
 type BootstrapResponse = components['schemas']['BootstrapResponse'];
 type SimulationResponse = components['schemas']['SimulationResponse'];
+type SimulationStep = components['schemas']['SimulationStep'];
 
 export interface AppViewCallbacks {
-  onRunSimulation: (forceReplay: boolean) => Promise<void>;
+  onSelectScenario: (scenarioId: string) => Promise<void>;
+  onRunLiveGemini: () => Promise<void>;
+  onReplaySaved: () => Promise<void>;
   onLocaleChange?: (locale: Locale) => void;
   onClockChange?: (clockSec: number) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
@@ -22,11 +25,11 @@ export interface AppViewCallbacks {
 
 export class AppView {
   private readonly root: HTMLElement;
-  private readonly bootstrap: BootstrapResponse;
-  private simulation: SimulationResponse;
+  private bootstrap: BootstrapResponse;
+  private simulation: SimulationResponse | null;
   private readonly callbacks: AppViewCallbacks;
 
-  private locale: Locale = 'en'; // Requirement: English is default, switchable to Korean
+  private locale: Locale = 'en';
   private isBusy = false;
   private isPlaying = true;
   private speedMultiplier = 10;
@@ -41,7 +44,7 @@ export class AppView {
   constructor(
     root: HTMLElement,
     bootstrap: BootstrapResponse,
-    initialSimulation: SimulationResponse,
+    initialSimulation: SimulationResponse | null,
     callbacks: AppViewCallbacks,
   ) {
     this.root = root;
@@ -71,11 +74,20 @@ export class AppView {
     this.updateDynamicContent();
   }
 
-  public setSimulation(sim: SimulationResponse, resetClock = true): void {
+  public setBootstrapAndSimulation(bootstrap: BootstrapResponse, sim: SimulationResponse | null): void {
+    this.bootstrap = bootstrap;
+    this.simulation = sim;
+    this.currentClockSec = 0;
+    this.isPlaying = Boolean(sim);
+    this.callbacks.onClockChange?.(0);
+    this.updateDynamicContent();
+  }
+
+  public setSimulation(sim: SimulationResponse | null, resetClock = true): void {
     this.simulation = sim;
     if (resetClock) {
       this.currentClockSec = 0;
-      this.isPlaying = true;
+      this.isPlaying = Boolean(sim);
       this.callbacks.onClockChange?.(0);
     }
     this.updateDynamicContent();
@@ -87,7 +99,8 @@ export class AppView {
   }
 
   public setClock(sec: number): void {
-    this.currentClockSec = Math.max(0, Math.min(this.simulation.totalElapsedSeconds, sec));
+    const maxSec = this.simulation?.totalElapsedSeconds ?? 0;
+    this.currentClockSec = Math.max(0, Math.min(maxSec, sec));
     this.callbacks.onClockChange?.(this.currentClockSec);
     this.updateClockDependentDom();
   }
@@ -96,6 +109,7 @@ export class AppView {
     this.root.innerHTML = `
       <div class="observatory">
         <header class="topbar" id="topbar-slot"></header>
+        <nav class="scenario-bar" id="scenario-bar-slot" aria-label="Scenario Condition Selector"></nav>
 
         <main class="workspace">
           <section class="stage-col">
@@ -120,7 +134,6 @@ export class AppView {
     this.viewportSlot = this.root.querySelector<HTMLElement>('#village-viewport');
     this.dialogEl = this.root.querySelector<HTMLDialogElement>('#prediction-dialog');
 
-    // Mandatory fallback for browsers without <dialog closedby="any"> support (Modern Web Guidance)
     if (this.dialogEl && !('closedBy' in HTMLDialogElement.prototype)) {
       const dlg = this.dialogEl;
       dlg.addEventListener('click', (event) => {
@@ -147,12 +160,153 @@ export class AppView {
     }
   };
 
+  private renderExecutionSourceBadge(sim: SimulationResponse): string {
+    const t = UI_STRINGS[this.locale];
+    const datePart = sim.executedAtDate ? ` · ${sim.executedAtDate}` : '';
+    if (sim.executionSource === 'live_gemini') {
+      return `${t.sourceLiveGemini} · ${sim.modelUsed}${datePart}`;
+    }
+    if (sim.executionSource === 'saved_gemini_replay' && sim.savedFromLiveGemini) {
+      return `${t.sourceSavedGemini} · ${sim.modelUsed}${datePart}`;
+    }
+    return `${t.sourceFixture} · ${sim.modelUsed}`;
+  }
+
+  private renderChronologicalTimeline(sim: SimulationResponse): string {
+    const t = UI_STRINGS[this.locale];
+    const stepByIdx = new Map<number, SimulationStep>(sim.steps.map((s) => [s.stepIndex, s]));
+    const renderedStepIndices = new Set<number>();
+
+    // Always show initial Step 1 (Health Watch alert at 0s -> 5s) first if not linked in decisionLog
+    const cards: string[] = [];
+    const watchStep = sim.steps[0];
+    if (watchStep && !sim.decisionLog.some((d) => d.linkedStepIndex === watchStep.stepIndex)) {
+      renderedStepIndices.add(watchStep.stepIndex);
+      cards.push(this.renderStepCard(watchStep, false));
+    }
+
+    for (const entry of sim.decisionLog) {
+      if (entry.entryType === 'rejected') {
+        cards.push(`
+          <article class="step-item step-item--rejected" data-testid="decision-rejected-${entry.seq}">
+            <div class="step-item__head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge badge--rejected">${t.badgeRejected}</span>
+                <span class="step-item__actor">${pickText(entry.summary, this.locale)}</span>
+              </div>
+              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
+            </div>
+            <p class="step-item__reason" style="color:var(--accent-coral);">${entry.detail}</p>
+          </article>
+        `);
+      } else if (entry.entryType === 'estimate') {
+        cards.push(`
+          <article class="step-item step-item--estimate" data-testid="decision-estimate-${entry.seq}">
+            <div class="step-item__head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="badge badge--plan">${t.badgeEstimate}</span>
+                <span>${pickText(entry.summary, this.locale)}</span>
+              </div>
+              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
+            </div>
+            ${entry.detail ? `<p class="step-item__reason">${entry.detail}</p>` : ''}
+          </article>
+        `);
+      } else if (entry.entryType === 'accepted') {
+        if (entry.linkedStepIndex !== null && entry.linkedStepIndex !== undefined) {
+          const linked = stepByIdx.get(entry.linkedStepIndex);
+          if (linked && !renderedStepIndices.has(linked.stepIndex)) {
+            renderedStepIndices.add(linked.stepIndex);
+            cards.push(this.renderStepCard(linked, entry.isRedecisionAfterRejection));
+
+            // If 119 also spawned ambulance_dispatch steps right after it, render them immediately in order
+            if (linked.kind === 'medical_contact' && linked.actionId === '119') {
+              for (const s of sim.steps) {
+                if (s.kind === 'ambulance_dispatch' && !renderedStepIndices.has(s.stepIndex)) {
+                  renderedStepIndices.add(s.stepIndex);
+                  cards.push(this.renderStepCard(s, false));
+                }
+              }
+            }
+            continue;
+          }
+        }
+        // Non-step accepted entry (e.g., report_incident_scene)
+        cards.push(`
+          <article class="step-item step-item--estimate" data-testid="decision-accepted-meta-${entry.seq}">
+            <div class="step-item__head">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                ${entry.isRedecisionAfterRejection ? `<span class="badge badge--fact" data-testid="redecision-badge">${t.badgeRedecided}</span>` : ''}
+                <span class="step-item__actor">${pickText(entry.summary, this.locale)}</span>
+              </div>
+              <span class="step-item__window">Turn ${entry.turn} · t=${entry.commonClockSec.toFixed(1)}s</span>
+            </div>
+          </article>
+        `);
+      }
+    }
+
+    // Ensure any remaining server steps (e.g. if decisionLog was empty in a minimal test fixture) are rendered
+    for (const s of sim.steps) {
+      if (!renderedStepIndices.has(s.stepIndex)) {
+        renderedStepIndices.add(s.stepIndex);
+        cards.push(this.renderStepCard(s, false));
+      }
+    }
+
+    return cards.join('');
+  }
+
+  private renderStepCard(s: SimulationStep, isRedecision: boolean): string {
+    const t = UI_STRINGS[this.locale];
+    return `
+      <article class="step-item" data-step-card="${s.stepIndex}">
+        <div class="step-item__head">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="step-item__actor">${s.stepIndex}. ${pickText(s.actorLabel, this.locale)}</span>
+            ${
+              isRedecision
+                ? `<span class="badge badge--fact" data-testid="redecision-badge">${t.badgeRedecided}</span>`
+                : ''
+            }
+            ${
+              s.isSimulatedConnection && s.connectionBadge
+                ? `<span class="badge badge--sim" data-testid="simulated-connection-badge">${pickText(s.connectionBadge, this.locale)}</span>`
+                : ''
+            }
+            ${
+              s.assumptionBadge
+                ? `<span class="badge badge--${s.assumptionBadge}">${basisLabel(s.assumptionBadge, this.locale)}</span>`
+                : ''
+            }
+          </div>
+          <div class="step-item__numbers">
+            <span
+              data-testid="step-duration-${s.stepIndex}"
+              data-raw-seconds="${s.durationSeconds}"
+            >${formatSeconds(s.durationSeconds, this.locale)}</span>
+            <span>·</span>
+            <span
+              data-testid="step-cost-${s.stepIndex}"
+              data-raw-krw="${s.costKrw}"
+            >${formatKrw(s.costKrw, this.locale)}</span>
+          </div>
+        </div>
+        <div class="step-item__window">
+          [${s.startSec.toFixed(1)}s → ${s.endSec.toFixed(1)}s] · ${pickText(s.actionLabel, this.locale)}
+        </div>
+        <p class="step-item__speech">“${pickText(s.messageToResident, this.locale)}”</p>
+        <p class="step-item__reason">${pickText(s.reason, this.locale)}</p>
+      </article>
+    `;
+  }
+
   private updateDynamicContent(): void {
     const t = UI_STRINGS[this.locale];
-    const { scenario, region, products, map } = this.bootstrap;
+    const { scenario, availableScenarios, region, products, map } = this.bootstrap;
     const sim = this.simulation;
 
-    // 1. Topbar (includes mandatory clickable Post-2027 AI prediction banner + EN/KO switch)
+    // 1. Topbar
     const topbar = this.root.querySelector<HTMLElement>('#topbar-slot')!;
     topbar.innerHTML = `
       <div class="topbar__identity">
@@ -160,6 +314,7 @@ export class AppView {
         <div class="topbar__title-row">
           <h1 class="display-title" data-testid="scene-title">${pickText(scenario.title, this.locale)}</h1>
           <span class="badge badge--sim">${scenario.localClockLabel}</span>
+          <span class="badge badge--assumption" data-testid="active-condition-badge">${pickText(scenario.conditionBadge, this.locale)}</span>
         </div>
       </div>
       <div class="topbar__controls">
@@ -174,7 +329,7 @@ export class AppView {
         <button type="button" class="btn btn--primary" id="btn-run-gemini" data-testid="run-gemini-btn" ${this.isBusy ? 'disabled' : ''}>
           ${this.isBusy ? t.runningStatus : t.runGeminiBtn}
         </button>
-        <button type="button" class="btn" id="btn-replay-saved" data-testid="replay-saved-btn" ${this.isBusy ? 'disabled' : ''}>
+        <button type="button" class="btn" id="btn-replay-saved" data-testid="replay-saved-btn" ${this.isBusy || !this.bootstrap.savedReplay ? 'disabled' : ''}>
           ${t.replaySavedBtn}
         </button>
         <button type="button" class="btn" id="btn-lang-toggle" data-testid="lang-toggle">
@@ -185,16 +340,52 @@ export class AppView {
 
     topbar.querySelector('#btn-prediction-why')?.addEventListener('click', this.openPredictionDialog);
     topbar.querySelector('#btn-run-gemini')?.addEventListener('click', () => {
-      void this.callbacks.onRunSimulation(false);
+      void this.callbacks.onRunLiveGemini();
     });
     topbar.querySelector('#btn-replay-saved')?.addEventListener('click', () => {
-      void this.callbacks.onRunSimulation(true);
+      void this.callbacks.onReplaySaved();
     });
     topbar.querySelector('#btn-lang-toggle')?.addEventListener('click', () => {
       this.setLocale(this.locale === 'en' ? 'ko' : 'en');
     });
 
-    // 2. Camera Bar & Map Legend Overlay
+    // 2. Scenario A / B / C selector bar
+    const scenarioBar = this.root.querySelector<HTMLElement>('#scenario-bar-slot')!;
+    scenarioBar.innerHTML = `
+      <div class="scenario-tabs">
+        <strong style="margin-right:4px;">${t.scenarioSelectorLabel}:</strong>
+        ${availableScenarios
+          .map(
+            (item) => `
+            <button
+              type="button"
+              class="btn ${item.scenarioId === scenario.scenarioId ? 'btn--active' : ''}"
+              data-scenario-select="${item.scenarioId}"
+              data-testid="scenario-tab-${item.conditionCode}"
+              ${this.isBusy ? 'disabled' : ''}
+            >
+              ${pickText(item.conditionBadge, this.locale)}
+            </button>
+          `,
+          )
+          .join('')}
+      </div>
+      <div class="scenario-conditions">
+        <span><strong>${t.conditionMobilityLabel}:</strong> ${pickText(scenario.conditions.mobilitySummary, this.locale)}</span>
+        <span><strong>${t.conditionWeatherLabel}:</strong> ${pickText(scenario.conditions.weatherSummary, this.locale)}</span>
+        <span><strong>${t.conditionStandbyLabel}:</strong> ${pickText(scenario.conditions.carStandby.label, this.locale)}</span>
+      </div>
+    `;
+    scenarioBar.querySelectorAll<HTMLButtonElement>('[data-scenario-select]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const nextId = btn.dataset.scenarioSelect;
+        if (nextId && nextId !== scenario.scenarioId) {
+          void this.callbacks.onSelectScenario(nextId);
+        }
+      });
+    });
+
+    // 3. Camera Bar & Map Legend Overlay
     const camBar = this.root.querySelector<HTMLElement>('#camera-bar-slot')!;
     const presets: { id: CameraPreset; label: string }[] = [
       { id: 'overview', label: t.camOverview },
@@ -224,67 +415,74 @@ export class AppView {
       <span>${t.securityClearedNote}</span>
     `;
 
-    // 3. Common Simulation Clock Deck
+    // 4. Common Simulation Clock Deck
     const clockDeck = this.root.querySelector<HTMLElement>('#clock-deck-slot')!;
-    const totalSec = Math.max(1, sim.totalElapsedSeconds);
-    clockDeck.innerHTML = `
-      <div class="clock-deck__header">
-        <div>
-          <strong>${t.commonClockTitle}</strong>
-          <div style="font-size:11px;color:var(--fg-soft)">${t.commonClockHint}</div>
+    const totalSec = Math.max(1, sim?.totalElapsedSeconds ?? 1);
+    clockDeck.innerHTML = sim
+      ? `
+        <div class="clock-deck__header">
+          <div>
+            <strong>${t.commonClockTitle}</strong>
+            <div style="font-size:11px;color:var(--fg-soft)">${t.commonClockHint}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <span class="clock-readout" id="clock-readout-text"></span>
+            <button type="button" class="btn" id="btn-play-pause">${this.isPlaying ? t.pauseBtn : t.playBtn}</button>
+            <button type="button" class="btn" id="btn-restart">${t.restartBtn}</button>
+            ${[1, 4, 10, 25]
+              .map(
+                (spd) =>
+                  `<button type="button" class="btn ${this.speedMultiplier === spd ? 'btn--active' : ''}" data-spd="${spd}">${spd}×</button>`,
+              )
+              .join('')}
+          </div>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <span class="clock-readout" id="clock-readout-text"></span>
-          <button type="button" class="btn" id="btn-play-pause">${this.isPlaying ? t.pauseBtn : t.playBtn}</button>
-          <button type="button" class="btn" id="btn-restart">${t.restartBtn}</button>
-          ${[1, 4, 10, 25]
-            .map(
-              (spd) =>
-                `<button type="button" class="btn ${this.speedMultiplier === spd ? 'btn--active' : ''}" data-spd="${spd}">${spd}×</button>`,
-            )
+        <input
+          type="range"
+          class="clock-scrubber"
+          id="clock-slider"
+          min="0"
+          max="${sim.totalElapsedSeconds}"
+          step="0.5"
+          value="${this.currentClockSec}"
+          aria-label="${t.commonClockTitle}"
+        />
+        <div class="gantt-tracks">
+          ${sim.steps
+            .map((s) => {
+              const leftPct = ((s.startSec / totalSec) * 100).toFixed(2);
+              const widthPct = Math.max(1.2, ((s.endSec - s.startSec) / totalSec) * 100).toFixed(2);
+              const barMod =
+                s.kind === 'medical_contact'
+                  ? 'gantt-bar--medical'
+                  : s.kind === 'ambulance_dispatch'
+                    ? 'gantt-bar--ambulance'
+                    : s.kind === 'hospital_handover'
+                      ? 'gantt-bar--handover'
+                      : s.actorId === 'home_robot'
+                        ? 'gantt-bar--robot'
+                        : s.actorId === 'delivery_drone'
+                          ? 'gantt-bar--drone'
+                          : s.actorId === 'health_watch'
+                            ? 'gantt-bar--watch'
+                            : '';
+              return `
+                <div class="gantt-row">
+                  <span class="gantt-row__label">${s.stepIndex}. ${pickText(s.actorLabel, this.locale)}</span>
+                  <div class="gantt-row__lane" data-gantt-lane>
+                    <div class="gantt-bar ${barMod}" style="left:${leftPct}%;width:${widthPct}%"></div>
+                    <div class="gantt-playhead" data-playhead></div>
+                  </div>
+                </div>
+              `;
+            })
             .join('')}
         </div>
-      </div>
-      <input
-        type="range"
-        class="clock-scrubber"
-        id="clock-slider"
-        min="0"
-        max="${sim.totalElapsedSeconds}"
-        step="0.5"
-        value="${this.currentClockSec}"
-        aria-label="${t.commonClockTitle}"
-      />
-      <div class="gantt-tracks">
-        ${sim.steps
-          .map((s) => {
-            const leftPct = ((s.startSec / totalSec) * 100).toFixed(2);
-            const widthPct = Math.max(1.2, ((s.endSec - s.startSec) / totalSec) * 100).toFixed(2);
-            const barMod =
-              s.kind === 'medical_contact'
-                ? 'gantt-bar--medical'
-                : s.actorId === 'home_robot'
-                  ? 'gantt-bar--robot'
-                  : s.actorId === 'delivery_drone'
-                    ? 'gantt-bar--drone'
-                    : s.actorId === 'health_watch'
-                      ? 'gantt-bar--watch'
-                      : '';
-            return `
-              <div class="gantt-row">
-                <span class="gantt-row__label">${s.stepIndex}. ${pickText(s.actorLabel, this.locale)}</span>
-                <div class="gantt-row__lane" data-gantt-lane>
-                  <div class="gantt-bar ${barMod}" style="left:${leftPct}%;width:${widthPct}%"></div>
-                  <div class="gantt-playhead" data-playhead></div>
-                </div>
-              </div>
-            `;
-          })
-          .join('')}
-      </div>
-    `;
+      `
+      : `<div style="font-size:13px;color:var(--fg-muted);">${t.noSavedResultTitle} ${t.noSavedResultHint}</div>`;
 
     clockDeck.querySelector('#btn-play-pause')?.addEventListener('click', () => {
+      if (!sim) return;
       this.isPlaying = !this.isPlaying;
       if (this.isPlaying && this.currentClockSec >= sim.totalElapsedSeconds) {
         this.currentClockSec = 0;
@@ -309,112 +507,84 @@ export class AppView {
       this.setClock(val);
     });
 
-    // 4. Right Inspector Column (Summary Totals, Steps, Product Catalog, OSM Verification Table)
+    // 5. Right Inspector Column
     const monthlyLiving = region.monthlyLivingCostEstimateKrw[String(scenario.year)]?.[scenario.versionMode];
     const inspector = this.root.querySelector<HTMLElement>('#inspector-slot')!;
     inspector.innerHTML = `
-      <section class="section-block">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-          <span class="badge ${sim.qaSummary.allPassed ? 'badge--fact' : 'badge--assumption'}" data-testid="qa-status-badge">
-            ${sim.qaSummary.allPassed ? t.qaBadgePassed : t.qaBadgeFailed}
-          </span>
-          <span class="badge badge--plan" data-testid="execution-source-badge">
-            ${sim.executionSource === 'live_gemini' ? t.sourceLiveGemini : t.sourceSavedReplay} · ${sim.modelUsed}
-          </span>
-        </div>
-        <h2 class="section-title">${t.incidentHeader}</h2>
-        <p style="margin:0 0 6px;color:var(--fg-primary)" data-testid="incident-summary">
-          ${pickText(sim.incidentSummary, this.locale)}
-        </p>
-        <p style="margin:0;font-size:12px;color:var(--fg-soft)">${t.noDiagnosisNotice}</p>
-
-        <div class="summary-metrics">
-          <div class="metric-box">
-            <div class="metric-box__label">${t.totalElapsedLabel}</div>
-            <div
-              class="metric-box__value"
-              data-testid="total-elapsed-seconds"
-              data-raw-seconds="${sim.totalElapsedSeconds}"
-            >${formatSeconds(sim.totalElapsedSeconds, this.locale)}</div>
-          </div>
-          <div class="metric-box">
-            <div class="metric-box__label">${t.totalCostLabel}</div>
-            <div
-              class="metric-box__value"
-              data-testid="total-cost-krw"
-              data-raw-krw="${sim.totalCostKrw}"
-            >${formatKrw(sim.totalCostKrw, this.locale)}</div>
-          </div>
-        </div>
-
-        ${
-          monthlyLiving
-            ? `<div style="margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-md);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
-                 <span style="color:var(--fg-muted)">${t.monthlyLivingLabel}</span>
-                 <span style="font-family:var(--font-mono);font-weight:600;">
-                   ${formatKrw(monthlyLiving.amountKrw, this.locale)}
-                   <span class="badge badge--${monthlyLiving.basis}">${basisLabel(monthlyLiving.basis, this.locale)}</span>
-                 </span>
-               </div>`
-            : ''
-        }
-
-        <p style="margin:8px 0 0;font-size:12px;color:var(--accent-mint)" data-testid="closing-message">
-          ${pickText(sim.closingMessage, this.locale)}
-        </p>
-      </section>
-
-      <section class="section-block">
-        <h2 class="section-title">${t.stepsHeader} (${sim.steps.length})</h2>
-        <div class="step-list" id="step-list-slot">
-          ${sim.steps
-            .map(
-              (s) => `
-              <article class="step-item" data-step-card="${s.stepIndex}">
-                <div class="step-item__head">
-                  <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                    <span class="step-item__actor">${s.stepIndex}. ${pickText(s.actorLabel, this.locale)}</span>
-                    ${
-                      s.isSimulatedConnection && s.connectionBadge
-                        ? `<span class="badge badge--sim" data-testid="simulated-connection-badge">${pickText(s.connectionBadge, this.locale)}</span>`
-                        : ''
-                    }
-                  </div>
-                  <div class="step-item__numbers">
-                    <span
-                      data-testid="step-duration-${s.stepIndex}"
-                      data-raw-seconds="${s.durationSeconds}"
-                    >${formatSeconds(s.durationSeconds, this.locale)}</span>
-                    <span>·</span>
-                    <span
-                      data-testid="step-cost-${s.stepIndex}"
-                      data-raw-krw="${s.costKrw}"
-                    >${formatKrw(s.costKrw, this.locale)}</span>
-                  </div>
-                </div>
-                <div class="step-item__window">
-                  [${s.startSec.toFixed(1)}s → ${s.endSec.toFixed(1)}s] · ${pickText(s.actionLabel, this.locale)}
-                </div>
-                <p class="step-item__speech">“${pickText(s.messageToResident, this.locale)}”</p>
-                <p class="step-item__reason">${pickText(s.reason, this.locale)}</p>
-              </article>
-            `,
-            )
-            .join('')}
-        </div>
-      </section>
-
       ${
-        sim.rejectedAttempts.length > 0
+        sim
           ? `<section class="section-block">
-               <h2 class="section-title">${t.rejectedHeader} (${sim.rejectedAttempts.length})</h2>
-               <div style="display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--accent-coral);">
-                 ${sim.rejectedAttempts
-                   .map((r) => `<div>Turn ${r.turn} · <code>${r.toolName}</code>: ${r.reason}</div>`)
-                   .join('')}
+               <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                 <span class="badge ${sim.qaSummary.allPassed ? 'badge--fact' : 'badge--rejected'}" data-testid="qa-status-badge">
+                   ${sim.qaSummary.allPassed ? t.qaBadgePassed : t.qaBadgeFailed}
+                 </span>
+                 <span class="badge badge--plan" data-testid="execution-source-badge">
+                   ${this.renderExecutionSourceBadge(sim)}
+                 </span>
+               </div>
+               <h2 class="section-title">${t.incidentHeader}</h2>
+               <p style="margin:0 0 6px;color:var(--fg-primary)" data-testid="incident-summary">
+                 ${pickText(sim.incidentSummary, this.locale)}
+               </p>
+               <p style="margin:0;font-size:12px;color:var(--fg-soft)">${t.noDiagnosisNotice}</p>
+
+               <div class="summary-metrics">
+                 <div class="metric-box">
+                   <div class="metric-box__label">${t.totalElapsedLabel}</div>
+                   <div
+                     class="metric-box__value"
+                     data-testid="total-elapsed-seconds"
+                     data-raw-seconds="${sim.totalElapsedSeconds}"
+                   >${formatSeconds(sim.totalElapsedSeconds, this.locale)}</div>
+                 </div>
+                 <div class="metric-box">
+                   <div class="metric-box__label">${t.totalCostLabel}</div>
+                   <div
+                     class="metric-box__value"
+                     data-testid="total-cost-krw"
+                     data-raw-krw="${sim.totalCostKrw}"
+                   >${formatKrw(sim.totalCostKrw, this.locale)}</div>
+                 </div>
+               </div>
+
+               ${
+                 sim.tokenUsage && sim.tokenUsage.totalTokens > 0
+                   ? `<div style="margin-top:8px;padding:6px 10px;border:1px solid var(--border);border-radius:var(--radius-md);font-size:11px;color:var(--fg-muted);display:flex;justify-content:space-between;">
+                        <span>${t.tokensUsedLabel} (${sim.tokenUsage.turnCount} turns)</span>
+                        <span style="font-family:var(--font-mono);color:var(--fg-primary);" data-testid="token-usage-readout">
+                          ${sim.tokenUsage.totalTokens.toLocaleString()} tok (in ${sim.tokenUsage.inputTokens.toLocaleString()} · out ${sim.tokenUsage.outputTokens.toLocaleString()})
+                        </span>
+                      </div>`
+                   : ''
+               }
+
+               ${
+                 monthlyLiving
+                   ? `<div style="margin-top:8px;padding:8px 10px;border:1px solid var(--border);border-radius:var(--radius-md);font-size:12px;display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                        <span style="color:var(--fg-muted)">${t.monthlyLivingLabel}</span>
+                        <span style="font-family:var(--font-mono);font-weight:600;">
+                          ${formatKrw(monthlyLiving.amountKrw, this.locale)}
+                          <span class="badge badge--${monthlyLiving.basis}">${basisLabel(monthlyLiving.basis, this.locale)}</span>
+                        </span>
+                      </div>`
+                   : ''
+               }
+
+               <p style="margin:8px 0 0;font-size:12px;color:var(--accent-mint)" data-testid="closing-message">
+                 ${pickText(sim.closingMessage, this.locale)}
+               </p>
+             </section>
+
+             <section class="section-block">
+               <h2 class="section-title">${t.stepsHeader}</h2>
+               <div class="step-list" id="step-list-slot" data-testid="chronological-log">
+                 ${this.renderChronologicalTimeline(sim)}
                </div>
              </section>`
-          : ''
+          : `<section class="section-block" data-testid="no-saved-replay-banner">
+               <h2 class="section-title">${t.noSavedResultTitle}</h2>
+               <p style="margin:0;color:var(--fg-muted);font-size:13px;">${t.noSavedResultHint}</p>
+             </section>`
       }
 
       <section class="section-block">
@@ -496,7 +666,7 @@ export class AppView {
       </section>
     `;
 
-    // 5. Attribution Footer
+    // 6. Attribution Footer
     const footer = this.root.querySelector<HTMLElement>('#footer-slot')!;
     footer.innerHTML = `
       <div data-testid="map-attributions">
@@ -509,7 +679,7 @@ export class AppView {
       <div>${t.securityClearedNote}</div>
     `;
 
-    // 6. Prediction Rationale Dialog Body
+    // 7. Prediction Rationale Dialog
     const dlgBody = this.root.querySelector<HTMLElement>('#prediction-dialog-body')!;
     dlgBody.innerHTML = `
       <h1 id="prediction-dialog-title">${pickText(scenario.predictionReasons.headline, this.locale)}</h1>
@@ -526,6 +696,7 @@ export class AppView {
 
   private updateClockDependentDom(): void {
     const sim = this.simulation;
+    if (!sim) return;
     const total = Math.max(1, sim.totalElapsedSeconds);
     const pct = Math.min(100, (this.currentClockSec / total) * 100);
 
@@ -557,7 +728,7 @@ export class AppView {
       this.playbackRaf = requestAnimationFrame(tick);
       const dtSec = Math.min(0.1, (now - this.lastTickMs) / 1000);
       this.lastTickMs = now;
-      if (!this.isPlaying) return;
+      if (!this.isPlaying || !this.simulation) return;
 
       const next = this.currentClockSec + dtSec * this.speedMultiplier;
       if (next >= this.simulation.totalElapsedSeconds) {
