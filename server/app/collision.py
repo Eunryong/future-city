@@ -1,9 +1,10 @@
-"""Server-only geometry, road-adherence, home-robot zone, and 2D/3D building collision checks."""
+"""Server-only geometry, road-adherence, farmland-containment, home-robot zone, and 2D/3D building collision checks."""
 
 from __future__ import annotations
 
 import math
-from .schemas import BuildingBox, HouseItem, ProductSpec, RegionMapData, SimulationStep
+from collections import defaultdict
+from .schemas import BuildingBox, FarmlandPlot, HouseItem, ProductSpec, RegionMapData, SimulationStep
 
 
 def point_to_segment_distance_2d(
@@ -16,6 +17,39 @@ def point_to_segment_distance_2d(
         return math.hypot(px - ax, pz - az)
     t = max(0.0, min(1.0, (wx * vx + wz * vz) / seg_len_sq))
     return math.hypot(px - (ax + t * vx), pz - (az + t * vz))
+
+
+def point_in_polygon_2d(px: float, pz: float, poly3d: list[list[float]]) -> bool:
+    inside = False
+    n = len(poly3d)
+    if n < 3:
+        return False
+    for i in range(n):
+        x1, z1 = poly3d[i][0], poly3d[i][2]
+        x2, z2 = poly3d[(i + 1) % n][0], poly3d[(i + 1) % n][2]
+        if ((z1 > pz) != (z2 > pz)) and (px < (x2 - x1) * (pz - z1) / (z2 - z1 + 1e-12) + x1):
+            inside = not inside
+    return inside
+
+
+def point_in_farmland(px: float, pz: float, plot: FarmlandPlot, tol: float = 0.05) -> bool:
+    if not (
+        (plot.minX - tol) <= px <= (plot.maxX + tol)
+        and (plot.minZ - tol) <= pz <= (plot.maxZ + tol)
+    ):
+        return False
+    if plot.polygon and len(plot.polygon) >= 3:
+        if point_in_polygon_2d(px, pz, plot.polygon):
+            return True
+        # Allow boundary tolerance along polygon edges
+        n = len(plot.polygon)
+        for i in range(n):
+            a = plot.polygon[i]
+            b = plot.polygon[(i + 1) % n]
+            if point_to_segment_distance_2d(px, pz, a[0], a[2], b[0], b[2]) <= tol:
+                return True
+        return False
+    return True
 
 
 def segment_intersects_aabb_2d(
@@ -87,26 +121,49 @@ def segment_intersects_aabb_3d(
 
 
 def check_houses_off_roads(map_data: RegionMapData) -> list[str]:
-    """Ensure NO model house footprint overlaps any road segment."""
+    """Ensure NO model house footprint (including all ~300 houses) overlaps any road segment."""
     violations: list[str] = []
     nodes = {n.id: n for n in map_data.roadNodes}
+    cell_size = 64.0
+    road_grid: dict[tuple[int, int], list] = defaultdict(list)
+    for edge in map_data.roadEdges:
+        na = nodes[edge.fromNodeId]
+        nb = nodes[edge.toNodeId]
+        gx0 = int(math.floor((min(na.x, nb.x) - 8.0) / cell_size))
+        gx1 = int(math.floor((max(na.x, nb.x) + 8.0) / cell_size))
+        gz0 = int(math.floor((min(na.z, nb.z) - 8.0) / cell_size))
+        gz1 = int(math.floor((max(na.z, nb.z) + 8.0) / cell_size))
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                road_grid[(gx, gz)].append(edge)
+
     model_buildings = [b for b in map_data.buildings if b.isModelHouse]
     for bldg in model_buildings:
-        for edge in map_data.roadEdges:
-            na = nodes[edge.fromNodeId]
-            nb = nodes[edge.toNodeId]
-            if segment_intersects_aabb_2d(
-                na.x,
-                na.z,
-                nb.x,
-                nb.z,
-                bldg.minX,
-                bldg.maxX,
-                bldg.minZ,
-                bldg.maxZ,
-                pad=edge.widthMeters * 0.5,
-            ):
-                violations.append(f"Model house {bldg.id} overlaps road {edge.id}")
+        gx0 = int(math.floor((bldg.minX - 8.0) / cell_size))
+        gx1 = int(math.floor((bldg.maxX + 8.0) / cell_size))
+        gz0 = int(math.floor((bldg.minZ - 8.0) / cell_size))
+        gz1 = int(math.floor((bldg.maxZ + 8.0) / cell_size))
+        seen_edges: set[str] = set()
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                for edge in road_grid.get((gx, gz), ()):
+                    if edge.id in seen_edges:
+                        continue
+                    seen_edges.add(edge.id)
+                    na = nodes[edge.fromNodeId]
+                    nb = nodes[edge.toNodeId]
+                    if segment_intersects_aabb_2d(
+                        na.x,
+                        na.z,
+                        nb.x,
+                        nb.z,
+                        bldg.minX,
+                        bldg.maxX,
+                        bldg.minZ,
+                        bldg.maxZ,
+                        pad=edge.widthMeters * 0.5,
+                    ):
+                        violations.append(f"Model house {bldg.id} overlaps road {edge.id}")
     return violations
 
 
@@ -214,6 +271,61 @@ def validate_drone_path(path3d: list[list[float]], map_data: RegionMapData) -> l
     return violations
 
 
+def validate_farm_machine_path(
+    path3d: list[list[float]], farmlands: list[FarmlandPlot]
+) -> list[str]:
+    """Autonomous farm machine MUST remain strictly inside a single farmland polygon at all times."""
+    if not path3d:
+        return ["Autonomous farm machine path cannot be empty"]
+    if not farmlands:
+        return ["Map contains no farmland plots for autonomous farm machine"]
+
+    p0 = path3d[0]
+    active_plot = next((f for f in farmlands if point_in_farmland(p0[0], p0[2], f)), None)
+    if active_plot is None:
+        return [
+            f"Autonomous farm machine started outside farmland at ({p0[0]:.1f}, {p0[2]:.1f})"
+        ]
+
+    if len(path3d) == 1:
+        return []
+
+    violations: list[str] = []
+    for i, (pa, pb) in enumerate(zip(path3d, path3d[1:])):
+        seg_len = math.hypot(pb[0] - pa[0], pb[2] - pa[2])
+        samples = max(2, int(math.ceil(seg_len / 1.0)) + 1)
+        for s in range(samples):
+            t = s / (samples - 1)
+            sx = pa[0] + (pb[0] - pa[0]) * t
+            sz = pa[2] + (pb[2] - pa[2]) * t
+            if not point_in_farmland(sx, sz, active_plot):
+                violations.append(
+                    f"Autonomous farm machine left farmland {active_plot.id} at segment {i} ({sx:.1f}, {sz:.1f})"
+                )
+                break
+    return violations
+
+
+def validate_resident_walk_path(
+    path3d: list[list[float]], resident_house: HouseItem, map_data: RegionMapData
+) -> list[str]:
+    """Ensure the walking resident never passes through any other building."""
+    violations: list[str] = []
+    if len(path3d) < 2:
+        return []
+    for i, (pa, pb) in enumerate(zip(path3d, path3d[1:])):
+        for bldg in map_data.buildings:
+            if bldg.id == resident_house.buildingId:
+                continue
+            if segment_intersects_aabb_2d(
+                pa[0], pa[2], pb[0], pb[2], bldg.minX, bldg.maxX, bldg.minZ, bldg.maxZ, pad=0.05
+            ):
+                violations.append(
+                    f"Resident walking path passed through building {bldg.id} at segment {i}"
+                )
+    return violations
+
+
 def validate_step_capabilities_and_paths(
     steps: list[SimulationStep],
     products_by_id: dict[str, ProductSpec],
@@ -221,9 +333,11 @@ def validate_step_capabilities_and_paths(
     resident_house: HouseItem,
     map_data: RegionMapData,
     allowed_medical_targets: set[str],
-) -> tuple[bool, bool, list[str]]:
+) -> tuple[bool, bool, bool, bool, list[str]]:
     cap_violations: list[str] = []
     traj_violations: list[str] = []
+    world_prod_violations: list[str] = []
+    farmland_violations: list[str] = []
 
     for step in steps:
         if step.kind == "medical_contact":
@@ -237,18 +351,23 @@ def validate_step_capabilities_and_paths(
             continue
 
         if step.kind == "ambulance_dispatch":
-            # 119 Ambulance must obey the exact same road-adherence & building-collision checks
             traj_violations.extend(validate_car_path(step.path3d, map_data))
+            continue
+
+        if step.kind == "resident_action":
+            traj_violations.extend(validate_resident_walk_path(step.path3d, resident_house, map_data))
             continue
 
         product = products_by_id.get(step.actorId)
         if product is None:
-            cap_violations.append(f"Step {step.stepIndex}: unknown product '{step.actorId}'")
+            msg = f"Step {step.stepIndex}: product '{step.actorId}' is not present in world data"
+            world_prod_violations.append(msg)
+            cap_violations.append(msg)
             continue
         if product.availability.availableFromYear > scene_year:
-            cap_violations.append(
-                f"Step {step.stepIndex}: product '{product.id}' not available in {scene_year}"
-            )
+            msg = f"Step {step.stepIndex}: product '{product.id}' not available in {scene_year}"
+            world_prod_violations.append(msg)
+            cap_violations.append(msg)
         allowed_actions = {c.actionId for c in product.canDo}
         forbidden_codes = {c.code for c in product.cannotDo}
         if step.actionId in forbidden_codes or step.actionId not in allowed_actions:
@@ -262,5 +381,16 @@ def validate_step_capabilities_and_paths(
             traj_violations.extend(validate_home_robot_path(step.path3d, resident_house, map_data))
         elif product.movementDomain == "airspace_avoiding_buildings":
             traj_violations.extend(validate_drone_path(step.path3d, map_data))
+        elif product.movementDomain == "farmland_only":
+            f_viols = validate_farm_machine_path(step.path3d, map_data.farmlands)
+            farmland_violations.extend(f_viols)
+            traj_violations.extend(f_viols)
 
-    return (len(cap_violations) == 0), (len(traj_violations) == 0), (cap_violations + traj_violations)
+    all_v = cap_violations + traj_violations
+    return (
+        len(cap_violations) == 0,
+        len(traj_violations) == 0,
+        len(world_prod_violations) == 0,
+        len(farmland_violations) == 0,
+        all_v,
+    )

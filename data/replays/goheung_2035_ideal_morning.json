@@ -1,0 +1,363 @@
+{
+  "scenarioId": "goheung_2035_ideal_morning",
+  "momentId": "morning",
+  "timeOfDay": "morning",
+  "choiceId": "morning_till_and_inspect",
+  "userQuestion": null,
+  "refusedUnrelatedQuestion": false,
+  "refusalMessage": null,
+  "conditionCode": null,
+  "regionId": "goheung",
+  "year": 2035,
+  "versionMode": "ideal",
+  "executionSource": "saved_gemini_replay",
+  "savedFromLiveGemini": true,
+  "modelUsed": "gemini-helium",
+  "executedAtDate": "2027-01-02",
+  "executedAtIso": "2027-01-02T02:53:05+09:00",
+  "tokenUsage": {
+    "inputTokens": 16343,
+    "outputTokens": 928,
+    "thoughtTokens": 1140,
+    "totalTokens": 18411,
+    "turnCount": 4
+  },
+  "fallbackReason": null,
+  "incidentSummary": {
+    "en": "Morning sunlight warms the quiet village of Goheung as the autonomous farm machine gets ready beside my home and I prepare to step out to the field.",
+    "ko": "상쾌한 아침 햇살이 고흥의 조용한 마을을 비추고, 집 옆 밭에서는 자율 농기계가 작업을 준비하며 나는 직접 밭가로 나갈 채비를 한다."
+  },
+  "closingMessage": {
+    "en": "With the field neatly tilled and the soil report shared, I enjoy the peaceful Goheung morning at the edge of my land, ready for the day ahead alongside helpful village technology.",
+    "ko": "고르게 갈린 밭과 흙 상태 안내 덕분에, 나는 밭가에서 평온한 고흥의 아침을 느끼며 마을 기술과 함께하는 하루를 기분 좋게 시작한다."
+  },
+  "steps": [
+    {
+      "stepIndex": 1,
+      "kind": "product_action",
+      "actorId": "autonomous_tractor",
+      "actorLabel": {
+        "en": "Autonomous Farm Machine",
+        "ko": "자율 농기계"
+      },
+      "actionId": "till_field",
+      "actionLabel": {
+        "en": "Till furrows autonomously within the field",
+        "ko": "밭 안에서 스스로 이랑 갈기 (밭 갈기)"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 0.0,
+      "endSec": 222.0,
+      "durationSeconds": 222.0,
+      "distanceMeters": 432.02,
+      "costKrw": 1373,
+      "fromLabel": {
+        "en": "Village Field Beside My Home (OpenStreetMap Farmland)",
+        "ko": "내 집 옆 마을 밭 (OpenStreetMap 농지)"
+      },
+      "toLabel": {
+        "en": "Village Field Beside My Home (OpenStreetMap Farmland)",
+        "ko": "내 집 옆 마을 밭 (OpenStreetMap 농지)"
+      },
+      "path3d": [
+        [
+          -334.0,
+          11.02,
+          382.0
+        ],
+        [
+          -244.0,
+          10.05,
+          382.0
+        ],
+        [
+          -244.0,
+          10.33,
+          406.0
+        ],
+        [
+          -334.0,
+          11.27,
+          406.0
+        ],
+        [
+          -334.0,
+          11.52,
+          430.0
+        ],
+        [
+          -244.0,
+          10.61,
+          430.0
+        ],
+        [
+          -244.0,
+          10.88,
+          454.0
+        ],
+        [
+          -334.0,
+          11.76,
+          454.0
+        ]
+      ],
+      "reason": {
+        "en": "Prepare fresh furrows inside the farmland beside my home so I can inspect the soil comfortably.",
+        "ko": "내가 편안히 흙 상태를 살필 수 있도록 집 옆 밭 안에 고른 이랑을 마련한다."
+      },
+      "messageToResident": {
+        "en": "The autonomous farm machine begins moving steadily inside the field beside my home, turning the morning soil into neat furrows.",
+        "ko": "자율 농기계가 집 옆 밭 안쪽을 천천히 오가며 아침 흙을 고른 이랑으로 갈아엎기 시작한다."
+      }
+    },
+    {
+      "stepIndex": 2,
+      "kind": "resident_action",
+      "actorId": "resident_person",
+      "actorLabel": {
+        "en": "Me (New Resident)",
+        "ko": "나 (고흥에 온 주민)"
+      },
+      "actionId": "walk_to_inspect_field",
+      "actionLabel": {
+        "en": "Walk from my front porch to the field edge and inspect the furrows",
+        "ko": "내 집 마당을 나서 밭가로 걸어가 갈아 놓은 이랑 살피기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": null,
+      "assumptionNote": null,
+      "startSec": 1.0,
+      "endSec": 32.4,
+      "durationSeconds": 31.4,
+      "distanceMeters": 31.73,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "My Home in Goheung (Model)",
+        "ko": "고흥의 내 집 (모형)"
+      },
+      "toLabel": {
+        "en": "Village Field Beside My Home (OpenStreetMap Farmland)",
+        "ko": "내 집 옆 마을 밭 (OpenStreetMap 농지)"
+      },
+      "path3d": [
+        [
+          -367.34,
+          12.22,
+          441.29
+        ],
+        [
+          -368.74,
+          12.22,
+          446.27
+        ],
+        [
+          -355.74,
+          11.95,
+          446.27
+        ],
+        [
+          -345.0,
+          11.67,
+          438.0
+        ]
+      ],
+      "reason": {
+        "en": "Step out to the edge of the field to inspect the tilled rows in person alongside the farm machine.",
+        "ko": "자율 농기계와 함께 작업하는 아침, 밭가에 직접 나가 갈아엎은 결과를 눈으로 확인한다."
+      },
+      "messageToResident": {
+        "en": "I walk out from my front yard toward the edge of the field to breathe the morning air and check the freshly turned rows myself.",
+        "ko": "나는 상쾌한 아침 공기를 마시며 집 앞마당에서 밭가로 걸어가 새로 갈린 이랑을 직접 살핀다."
+      }
+    },
+    {
+      "stepIndex": 3,
+      "kind": "product_action",
+      "actorId": "autonomous_tractor",
+      "actorLabel": {
+        "en": "Autonomous Farm Machine",
+        "ko": "자율 농기계"
+      },
+      "actionId": "report_field_status",
+      "actionLabel": {
+        "en": "Check soil moisture and report field status",
+        "ko": "토양 수분·밭 상태 알리기"
+      },
+      "isSimulatedConnection": false,
+      "connectionBadge": null,
+      "assumptionBadge": "assumption",
+      "assumptionNote": null,
+      "startSec": 222.0,
+      "endSec": 232.0,
+      "durationSeconds": 10.0,
+      "distanceMeters": 0.0,
+      "costKrw": 0,
+      "fromLabel": {
+        "en": "Village Field Beside My Home (OpenStreetMap Farmland)",
+        "ko": "내 집 옆 마을 밭 (OpenStreetMap 농지)"
+      },
+      "toLabel": {
+        "en": "My Field Status Feed",
+        "ko": "나의 밭 상태 알림"
+      },
+      "path3d": [
+        [
+          -334.0,
+          11.76,
+          454.0
+        ]
+      ],
+      "reason": {
+        "en": "Check soil moisture and share the field condition so I can plan the rest of my farm work.",
+        "ko": "앞으로의 농사일을 계획할 수 있도록 흙의 수분과 밭 상태를 확인해 공유한다."
+      },
+      "messageToResident": {
+        "en": "While I stand at the edge of the field, the autonomous farm machine checks the soil moisture and shares the current field status with me.",
+        "ko": "내가 밭가에 서 있는 동안 자율 농기계가 흙의 수분 상태를 살피고 현재 밭 상태를 알려 준다."
+      }
+    }
+  ],
+  "rejectedAttempts": [],
+  "decisionLog": [
+    {
+      "seq": 1,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "accepted",
+      "toolName": "report_moment_scene",
+      "summary": {
+        "en": "Framed daily moment scene",
+        "ko": "하루 순간 배경 소개 작성"
+      },
+      "detail": "상쾌한 아침 햇살이 고흥의 조용한 마을을 비추고, 집 옆 밭에서는 자율 농기계가 작업을 준비하며 나는 직접 밭가로 나갈 채비를 한다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 2,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated autonomous_tractor.till_field -> feasible=True, 222.0s, 1373 KRW",
+        "ko": "예상 시간·비용 조회: 자율 농기계 · till_field (222.0초, 1373원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 3,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated autonomous_tractor.report_field_status -> feasible=True, 10.0s, 0 KRW",
+        "ko": "예상 시간·비용 조회: 자율 농기계 · report_field_status (10.0초, 0원)"
+      },
+      "detail": "",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 4,
+      "turn": 1,
+      "commonClockSec": 0.0,
+      "entryType": "estimate",
+      "toolName": "estimate_action",
+      "summary": {
+        "en": "Estimated resident walk (29.4s, 0 KRW)",
+        "ko": "예상 조회: 나의 이동 (29.4초, 0원)"
+      },
+      "detail": "distance=31.73m",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    },
+    {
+      "seq": 5,
+      "turn": 2,
+      "commonClockSec": 1.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched autonomous_tractor.till_field [0.0s -> 222.0s]",
+        "ko": "자율 농기계 실행: 밭 안에서 스스로 이랑 갈기 (밭 갈기) [0.0초 → 222.0초]"
+      },
+      "detail": "distance=432.02m, duration=222.0s, cost=1373 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 1
+    },
+    {
+      "seq": 6,
+      "turn": 2,
+      "commonClockSec": 2.0,
+      "entryType": "accepted",
+      "toolName": "guide_resident_activity",
+      "summary": {
+        "en": "Resident walked to field edge [1.0s -> 32.4s]",
+        "ko": "나의 이동: 집 마당 → 밭가 결과 확인 [1.0초 → 32.4초]"
+      },
+      "detail": "distance=31.73m, duration=31.4s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 2
+    },
+    {
+      "seq": 7,
+      "turn": 3,
+      "commonClockSec": 3.0,
+      "entryType": "accepted",
+      "toolName": "dispatch_product_action",
+      "summary": {
+        "en": "Dispatched autonomous_tractor.report_field_status [222.0s -> 232.0s]",
+        "ko": "자율 농기계 실행: 토양 수분·밭 상태 알리기 [222.0초 → 232.0초]"
+      },
+      "detail": "distance=0.0m, duration=10.0s, cost=0 KRW",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": 3
+    },
+    {
+      "seq": 8,
+      "turn": 4,
+      "commonClockSec": 3.0,
+      "entryType": "accepted",
+      "toolName": "finish_moment",
+      "summary": {
+        "en": "Finished morning moment (232.0s, 1373 KRW)",
+        "ko": "아침 · 일하기 마무리 (232.0초, 1373원)"
+      },
+      "detail": "고르게 갈린 밭과 흙 상태 안내 덕분에, 나는 밭가에서 평온한 고흥의 아침을 느끼며 마을 기술과 함께하는 하루를 기분 좋게 시작한다.",
+      "isRedecisionAfterRejection": false,
+      "linkedStepIndex": null
+    }
+  ],
+  "totalElapsedSeconds": 232.0,
+  "totalCostKrw": 1373,
+  "carryOverElapsedSeconds": 0.0,
+  "carryOverCostKrw": 0,
+  "cumulativeElapsedSeconds": 232.0,
+  "cumulativeCostKrw": 1373,
+  "handoverDurationSeconds": 0.0,
+  "onCallPreNotified": false,
+  "qaSummary": {
+    "allPassed": true,
+    "capabilitiesValid": true,
+    "trajectoriesValid": true,
+    "housesOffRoadsValid": true,
+    "commonClockValid": true,
+    "noMedicalDiagnosisValid": true,
+    "nonEssentialNoDelayValid": true,
+    "connected119BeforeMoveValid": true,
+    "conditionRulesValid": true,
+    "handoverSpeedupValid": true,
+    "residentNoOutdoorWaitValid": true,
+    "worldProductsValid": true,
+    "farmlandBoundsValid": true,
+    "violations": []
+  }
+}

@@ -10,11 +10,14 @@ from dataclasses import dataclass, field
 
 from .collision import (
     check_houses_off_roads,
+    segment_intersects_aabb_2d,
     validate_step_capabilities_and_paths,
 )
 from .schemas import (
+    DayMomentConfig,
     DecisionLogEntry,
     ExecutionSource,
+    FarmlandPlot,
     HouseItem,
     LocalizedText,
     PoiItem,
@@ -26,6 +29,7 @@ from .schemas import (
     SimulationResponse,
     SimulationStep,
     TokenUsage,
+    WorldData,
 )
 
 # Forbidden medical diagnostic words/phrases (must never diagnose diseases)
@@ -1595,8 +1599,12 @@ class SimulationSession:
             products_by_id=self.products_by_id,
             map_data=self.map_data,
         )
+        tot_sec = self.total_elapsed_seconds()
+        tot_krw = self.total_cost_krw()
         return SimulationResponse(
             scenarioId=self.scenario.scenarioId,
+            momentId="night",
+            timeOfDay="night",
             conditionCode=self.scenario.conditionCode,
             regionId=self.scenario.regionId,
             year=self.scenario.year,
@@ -1613,8 +1621,12 @@ class SimulationSession:
             steps=self.steps,
             rejectedAttempts=self.rejected_attempts,
             decisionLog=self.decision_log,
-            totalElapsedSeconds=self.total_elapsed_seconds(),
-            totalCostKrw=self.total_cost_krw(),
+            totalElapsedSeconds=tot_sec,
+            totalCostKrw=tot_krw,
+            carryOverElapsedSeconds=0.0,
+            carryOverCostKrw=0,
+            cumulativeElapsedSeconds=tot_sec,
+            cumulativeCostKrw=tot_krw,
             handoverDurationSeconds=self.handover_duration_sec,
             onCallPreNotified=pre_notified,
             qaSummary=qa,
@@ -1636,7 +1648,7 @@ def evaluate_simulation_qa(
     allowed_medical = {c.targetId for c in scenario.medicalContacts}
 
     houses_violations = check_houses_off_roads(map_data)
-    cap_ok, traj_ok, step_violations = validate_step_capabilities_and_paths(
+    cap_ok, traj_ok, world_prod_ok, farmland_ok, step_violations = validate_step_capabilities_and_paths(
         steps=steps,
         products_by_id=products_by_id,
         scene_year=scenario.year,
@@ -1788,5 +1800,813 @@ def evaluate_simulation_qa(
         conditionRulesValid=(len(cond_violations) == 0),
         handoverSpeedupValid=(len(handover_violations) == 0),
         residentNoOutdoorWaitValid=(len(outdoor_wait_violations) == 0),
+        worldProductsValid=world_prod_ok,
+        farmlandBoundsValid=farmland_ok,
         violations=all_violations,
     )
+
+
+# ==============================================================================
+# Full-Day Moment Simulation Engine (Morning / Afternoon / Evening & Continuity)
+# ==============================================================================
+
+
+def _interp_plot_y(plot: FarmlandPlot, x: float, z: float) -> float:
+    if len(plot.polygon) >= 4:
+        # Bilinear blend across quad corners (p00, p10, p11, p01)
+        tx = max(0.0, min(1.0, (x - plot.minX) / max(1.0, plot.maxX - plot.minX)))
+        tz = max(0.0, min(1.0, (z - plot.minZ) / max(1.0, plot.maxZ - plot.minZ)))
+        y00 = plot.polygon[0][1]
+        y10 = plot.polygon[1][1]
+        y11 = plot.polygon[2][1]
+        y01 = plot.polygon[3][1]
+        y = (1 - tx) * (1 - tz) * y00 + tx * (1 - tz) * y10 + (1 - tx) * tz * y01 + tx * tz * y11
+        return round(y, 2)
+    return round(plot.baseY, 2)
+
+
+def compute_farmland_tillage_path(plot: FarmlandPlot) -> tuple[list[list[float]], float]:
+    """Compute a 4-row serpentine tillage path strictly inside `plot` (8m inset from borders)."""
+    inset_x = min(8.0, (plot.maxX - plot.minX) * 0.18)
+    inset_z = min(10.0, (plot.maxZ - plot.minZ) * 0.18)
+    x_left = round(plot.minX + inset_x, 2)
+    x_right = round(plot.maxX - inset_x, 2)
+    num_rows = 4
+    pts: list[list[float]] = []
+    for r in range(num_rows):
+        frac = r / (num_rows - 1)
+        zr = round(plot.minZ + inset_z + frac * (plot.maxZ - plot.minZ - 2.0 * inset_z), 2)
+        if r % 2 == 0:
+            pts.append([x_left, _interp_plot_y(plot, x_left, zr), zr])
+            pts.append([x_right, _interp_plot_y(plot, x_right, zr), zr])
+        else:
+            pts.append([x_right, _interp_plot_y(plot, x_right, zr), zr])
+            pts.append([x_left, _interp_plot_y(plot, x_left, zr), zr])
+    return pts, polyline_length_3d(pts)
+
+
+def compute_resident_to_field_walk_path(
+    resident_house: HouseItem, plot: FarmlandPlot, map_data: RegionMapData
+) -> tuple[list[list[float]], float]:
+    """Build a collision-free walking path from front door to `plot.inspectionPoint`."""
+    bldg_map = {b.id: b for b in map_data.buildings}
+    rb = bldg_map[resident_house.buildingId]
+    door = list(resident_house.doorPoint)
+    goal = list(plot.inspectionPoint)
+
+    # Clear north or south yard detour around resident house and any neighbor house
+    for z_offset in (3.2, -3.2, 6.0, -6.0):
+        z_lane = round((rb.maxZ + abs(z_offset)) if z_offset > 0 else (rb.minZ - abs(z_offset)), 2)
+        w1 = [round(door[0] - 1.4, 2), door[1], z_lane]
+        w2 = [round(rb.maxX + 3.2, 2), round((door[1] + goal[1]) * 0.5, 2), z_lane]
+        cand = [door, w1, w2, goal]
+        blocked = False
+        for pa, pb in zip(cand, cand[1:]):
+            for b in map_data.buildings:
+                if b.id == resident_house.buildingId:
+                    continue
+                if segment_intersects_aabb_2d(
+                    pa[0], pa[2], pb[0], pb[2], b.minX, b.maxX, b.minZ, b.maxZ, pad=0.25
+                ):
+                    blocked = True
+                    break
+            if blocked:
+                break
+        if not blocked:
+            return cand, polyline_length_3d(cand)
+
+    fallback = [door, goal]
+    return fallback, polyline_length_3d(fallback)
+
+
+def evaluate_moment_qa(
+    steps: list[SimulationStep],
+    incident_summary: LocalizedText,
+    closing_message: LocalizedText,
+    total_elapsed_seconds: float,
+    total_cost_krw: int,
+    world: WorldData,
+    map_data: RegionMapData,
+    refused_unrelated: bool = False,
+) -> QaVerificationSummary:
+    houses_by_id = {h.id: h for h in map_data.houses}
+    resident_house = next((h for h in map_data.houses if h.isResidentHome), map_data.houses[0])
+    world_products_by_id = {p.id: p for p in world.products}
+
+    houses_violations = check_houses_off_roads(map_data)
+
+    if refused_unrelated and len(steps) == 0:
+        diag_v = [
+            f"Medical diagnosis expression detected: '{t}'"
+            for t in (incident_summary.en, incident_summary.ko, closing_message.en, closing_message.ko)
+            if contains_medical_diagnosis(t)
+        ]
+        all_v = houses_violations + diag_v
+        return QaVerificationSummary(
+            allPassed=(len(all_v) == 0),
+            capabilitiesValid=True,
+            trajectoriesValid=True,
+            housesOffRoadsValid=(len(houses_violations) == 0),
+            commonClockValid=(total_elapsed_seconds == 0.0 and total_cost_krw == 0),
+            noMedicalDiagnosisValid=(len(diag_v) == 0),
+            worldProductsValid=True,
+            farmlandBoundsValid=True,
+            violations=all_v,
+        )
+
+    cap_ok, traj_ok, world_prod_ok, farmland_ok, step_violations = validate_step_capabilities_and_paths(
+        steps=steps,
+        products_by_id=world_products_by_id,
+        scene_year=world.year,
+        resident_house=resident_house,
+        map_data=map_data,
+        allowed_medical_targets={"119", "on_call_staff"},
+    )
+
+    clock_violations: list[str] = []
+    if not steps:
+        clock_violations.append("Moment simulation has zero steps")
+    else:
+        expected_elapsed = round(max(s.endSec for s in steps), 1)
+        expected_cost = sum(s.costKrw for s in steps)
+        if abs(total_elapsed_seconds - expected_elapsed) > 0.05:
+            clock_violations.append(
+                f"totalElapsedSeconds ({total_elapsed_seconds}) != common clock end ({expected_elapsed})"
+            )
+        if total_cost_krw != expected_cost:
+            clock_violations.append(
+                f"totalCostKrw ({total_cost_krw}) != sum of step costs ({expected_cost})"
+            )
+        for s in steps:
+            if round(s.endSec - s.startSec, 1) != round(s.durationSeconds, 1):
+                clock_violations.append(f"Step {s.stepIndex} endSec-startSec != durationSeconds")
+
+    diag_violations: list[str] = []
+    texts = [incident_summary.en, incident_summary.ko, closing_message.en, closing_message.ko]
+    for s in steps:
+        texts.extend([s.reason.en, s.reason.ko, s.messageToResident.en, s.messageToResident.ko])
+    for t in texts:
+        if contains_medical_diagnosis(t):
+            diag_violations.append(f"Medical diagnosis expression detected: '{t}'")
+
+    all_violations = houses_violations + step_violations + clock_violations + diag_violations
+    return QaVerificationSummary(
+        allPassed=(len(all_violations) == 0),
+        capabilitiesValid=cap_ok,
+        trajectoriesValid=traj_ok,
+        housesOffRoadsValid=(len(houses_violations) == 0),
+        commonClockValid=(len(clock_violations) == 0),
+        noMedicalDiagnosisValid=(len(diag_violations) == 0),
+        worldProductsValid=world_prod_ok,
+        farmlandBoundsValid=farmland_ok,
+        violations=all_violations,
+    )
+
+
+def verify_day_continuity(moment_responses: list[SimulationResponse]) -> list[str]:
+    """Automated Check: Fail if time and cost across consecutive moments of the day do not carry over."""
+    violations: list[str] = []
+    if not moment_responses:
+        return ["Empty moment sequence"]
+    running_sec = 0.0
+    running_cost = 0
+    for idx, resp in enumerate(moment_responses):
+        if abs(resp.carryOverElapsedSeconds - running_sec) > 0.05:
+            violations.append(
+                f"Moment {idx} ({resp.momentId}) carryOverElapsedSeconds ({resp.carryOverElapsedSeconds}) != previous cumulative ({running_sec})"
+            )
+        if resp.carryOverCostKrw != running_cost:
+            violations.append(
+                f"Moment {idx} ({resp.momentId}) carryOverCostKrw ({resp.carryOverCostKrw}) != previous cumulative ({running_cost})"
+            )
+        expected_cum_sec = round(running_sec + resp.totalElapsedSeconds, 1)
+        expected_cum_cost = running_cost + resp.totalCostKrw
+        if abs(resp.cumulativeElapsedSeconds - expected_cum_sec) > 0.05:
+            violations.append(
+                f"Moment {idx} ({resp.momentId}) cumulativeElapsedSeconds ({resp.cumulativeElapsedSeconds}) != {expected_cum_sec}"
+            )
+        if resp.cumulativeCostKrw != expected_cum_cost:
+            violations.append(
+                f"Moment {idx} ({resp.momentId}) cumulativeCostKrw ({resp.cumulativeCostKrw}) != {expected_cum_cost}"
+            )
+        running_sec = expected_cum_sec
+        running_cost = expected_cum_cost
+    return violations
+
+
+@dataclass
+class DayMomentSession:
+    """Server-authoritative daily moment simulator (Morning / Afternoon / Evening) driven by world data."""
+
+    world: WorldData
+    moment: DayMomentConfig
+    map_data: RegionMapData
+    choice_id: str | None = None
+    user_question: str | None = None
+    carry_over_sec: float = 0.0
+    carry_over_cost_krw: int = 0
+
+    products_by_id: dict[str, ProductSpec] = field(init=False)
+    pois_by_id: dict[str, PoiItem] = field(init=False)
+    farmlands_by_id: dict[str, FarmlandPlot] = field(init=False)
+    resident_house: HouseItem = field(init=False)
+
+    common_clock_sec: float = 0.0
+    actor_busy_until: dict[str, float] = field(default_factory=dict)
+    scene_summary: LocalizedText | None = None
+    closing_message: LocalizedText | None = None
+    steps: list[SimulationStep] = field(default_factory=list)
+    rejected_attempts: list[RejectedAttempt] = field(default_factory=list)
+    decision_log: list[DecisionLogEntry] = field(default_factory=list)
+    pending_rejection_flag: bool = False
+    refused_unrelated: bool = False
+    refusal_message: LocalizedText | None = None
+    completed: bool = False
+
+    def __post_init__(self) -> None:
+        self.products_by_id = {
+            p.id: p for p in self.world.products if p.availability.availableFromYear <= self.world.year
+        }
+        self.pois_by_id = {p.id: p for p in self.map_data.pois}
+        self.farmlands_by_id = {f.id: f for f in self.map_data.farmlands}
+        self.resident_house = next((h for h in self.map_data.houses if h.isResidentHome), self.map_data.houses[0])
+
+    def _log_decision(
+        self,
+        turn: int,
+        entry_type: str,
+        tool_name: str,
+        summary_en: str,
+        summary_ko: str,
+        detail: str,
+        linked_step_index: int | None = None,
+    ) -> None:
+        is_redecision = False
+        if entry_type == "rejected":
+            self.pending_rejection_flag = True
+        elif entry_type == "accepted":
+            is_redecision = self.pending_rejection_flag
+            self.pending_rejection_flag = False
+        self.decision_log.append(
+            DecisionLogEntry(
+                seq=len(self.decision_log) + 1,
+                turn=turn,
+                commonClockSec=round(self.common_clock_sec, 1),
+                entryType=entry_type,  # type: ignore[arg-type]
+                toolName=tool_name,
+                summary=LocalizedText(en=summary_en, ko=summary_ko),
+                detail=detail,
+                isRedecisionAfterRejection=is_redecision,
+                linkedStepIndex=linked_step_index,
+            )
+        )
+
+    def record_rejection(self, turn: int, tool_name: str, raw_args: dict, reason: str) -> dict:
+        safe_args: dict[str, str | int | float | bool | None] = {}
+        for k, v in (raw_args or {}).items():
+            safe_args[str(k)] = v if isinstance(v, (str, int, float, bool)) or v is None else str(v)
+        self.rejected_attempts.append(
+            RejectedAttempt(
+                turn=turn,
+                commonClockSec=round(self.common_clock_sec, 1),
+                toolName=tool_name,
+                rawArguments=safe_args,
+                reason=reason,
+            )
+        )
+        pair = f"{raw_args.get('product_id') or tool_name}.{raw_args.get('action_id') or ''}".strip(".")
+        self._log_decision(
+            turn, "rejected", tool_name, f"Rejected {pair}", f"행동 거부됨 ({pair})", reason
+        )
+        return {"accepted": False, "rejectedReason": reason, "commonClockSec": round(self.common_clock_sec, 1)}
+
+    def handle_politely_decline(self, turn: int, args: dict) -> dict:
+        en = sanitize_ai_text(str(args.get("message_en") or "").strip())
+        ko = sanitize_ai_text(str(args.get("message_ko") or "").strip())
+        if not en or not ko:
+            return self.record_rejection(
+                turn,
+                "politely_decline_unrelated_question",
+                args,
+                "Both message_en and message_ko are required when politely declining an unrelated question.",
+            )
+        self.refused_unrelated = True
+        self.refusal_message = LocalizedText(en=en, ko=ko)
+        self.completed = True
+        self._log_decision(
+            turn,
+            "accepted",
+            "politely_decline_unrelated_question",
+            "Politely declined off-topic question",
+            "지방 생활·기술과 무관한 질문 정중히 거절",
+            ko,
+        )
+        return {"accepted": True, "completed": True, "refusedUnrelatedQuestion": True}
+
+    def handle_report_scene(self, turn: int, args: dict) -> dict:
+        en = str(args.get("scene_summary_en") or "").strip()
+        ko = str(args.get("scene_summary_ko") or "").strip()
+        if not en or not ko:
+            return self.record_rejection(turn, "report_moment_scene", args, "Both scene_summary_en and scene_summary_ko are required.")
+        if contains_medical_diagnosis(en) or contains_medical_diagnosis(ko):
+            return self.record_rejection(turn, "report_moment_scene", args, "Medical diagnosis expressions are forbidden.")
+        self.scene_summary = LocalizedText(en=sanitize_ai_text(en), ko=sanitize_ai_text(ko))
+        self._log_decision(
+            turn, "accepted", "report_moment_scene", "Framed daily moment scene", "하루 순간 배경 소개 작성", self.scene_summary.ko
+        )
+        return {"accepted": True, "commonClockSec": round(self.common_clock_sec, 1)}
+
+    def _primary_farmland(self) -> FarmlandPlot:
+        return self.farmlands_by_id.get("farmland_goheung_01") or self.map_data.farmlands[0]
+
+    def handle_estimate_action(self, turn: int, args: dict) -> dict:
+        target = str(args.get("target_or_product_id") or "").strip()
+        action_id = str(args.get("action_id") or "").strip()
+        dest_id = str(args.get("destination_id") or "").strip()
+
+        if target == "resident_person":
+            plot = self._primary_farmland()
+            _, dist = compute_resident_to_field_walk_path(self.resident_house, plot, self.map_data)
+            dur = round(dist / 1.25 + 4.0, 1)
+            out = {
+                "estimated": True,
+                "executed": False,
+                "targetOrProductId": "resident_person",
+                "actionId": action_id,
+                "feasible": True,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": 0,
+            }
+            self._log_decision(
+                turn, "estimate", "estimate_action", f"Estimated resident walk ({dur}s, 0 KRW)", f"예상 조회: 나의 이동 ({dur}초, 0원)", f"distance={dist}m"
+            )
+            return out
+
+        if target not in self.products_by_id:
+            return {
+                "estimated": True,
+                "executed": False,
+                "feasible": False,
+                "reason": f"Product '{target}' is not in 2035 Goheung world data.",
+            }
+        product = self.products_by_id[target]
+        cap_map = {c.actionId: c for c in product.canDo}
+        if action_id not in cap_map:
+            return {
+                "estimated": True,
+                "executed": False,
+                "feasible": False,
+                "reason": f"Action '{action_id}' is not supported by '{product.id}'. Allowed: {sorted(cap_map.keys())}.",
+            }
+
+        if product.id == "autonomous_tractor":
+            plot = self.farmlands_by_id.get(dest_id) or (self._primary_farmland() if dest_id in ("", "farmland_goheung_01") else None)
+            if plot is None:
+                out = {
+                    "estimated": True,
+                    "executed": False,
+                    "feasible": False,
+                    "reason": f"Autonomous farm machine cannot leave farmland (invalid destination '{dest_id}').",
+                }
+            elif action_id == "till_field":
+                _, dist = compute_farmland_tillage_path(plot)
+                dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+                cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+                out = {
+                    "estimated": True,
+                    "executed": False,
+                    "feasible": True,
+                    "estimatedDurationSeconds": dur,
+                    "estimatedDistanceMeters": dist,
+                    "estimatedCostKrw": cost,
+                }
+            else:
+                out = {
+                    "estimated": True,
+                    "executed": False,
+                    "feasible": True,
+                    "estimatedDurationSeconds": 10.0,
+                    "estimatedDistanceMeters": 0.0,
+                    "estimatedCostKrw": 0,
+                }
+        elif product.id == "home_robot":
+            interior = list(self.resident_house.interiorPoint)
+            door = list(self.resident_house.doorPoint)
+            driveway_end = list(self.resident_house.drivewayPolyline[-1])
+            dist = polyline_length_3d([interior, door] if action_id == "open_door" else [door, driveway_end, door])
+            dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+            cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+            out = {
+                "estimated": True,
+                "executed": False,
+                "feasible": True,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+            }
+        elif product.id == "delivery_drone":
+            hosp = self.pois_by_id["poi_goheung_general_hospital"]
+            drop = list(self.resident_house.drivewayPolyline[-1])
+            _, dist = compute_drone_flight_path(self.map_data, hosp.dronePadPoint, drop)
+            dur = round(dist / max(1.0, product.speedKmh.value / 3.6) + 15.0, 1)
+            cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+            out = {
+                "estimated": True,
+                "executed": False,
+                "feasible": True,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+            }
+        else:
+            term = self.pois_by_id["poi_goheung_bus_terminal"]
+            _, dist = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
+            dur = round(dist / max(1.0, product.speedKmh.value / 3.6) + 8.0, 1)
+            cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+            out = {
+                "estimated": True,
+                "executed": False,
+                "feasible": True,
+                "estimatedDurationSeconds": dur,
+                "estimatedDistanceMeters": dist,
+                "estimatedCostKrw": cost,
+            }
+
+        self._log_decision(
+            turn,
+            "estimate",
+            "estimate_action",
+            f"Estimated {product.id}.{action_id} -> feasible={out['feasible']}, {out.get('estimatedDurationSeconds', 0)}s, {out.get('estimatedCostKrw', 0)} KRW",
+            f"예상 시간·비용 조회: {product.name.ko} · {action_id} ({out.get('estimatedDurationSeconds', 0)}초, {out.get('estimatedCostKrw', 0)}원)",
+            str(out.get("reason", "")),
+        )
+        return out
+
+    def handle_dispatch_product(self, turn: int, args: dict) -> dict:
+        product_id = str(args.get("product_id") or "").strip()
+        action_id = str(args.get("action_id") or "").strip()
+        dest_id = str(args.get("destination_id") or "").strip()
+        reason_en = str(args.get("reason_en") or "").strip()
+        reason_ko = str(args.get("reason_ko") or "").strip()
+        msg_en = str(args.get("message_to_resident_en") or "").strip()
+        msg_ko = str(args.get("message_to_resident_ko") or "").strip()
+
+        if product_id not in self.products_by_id:
+            return self.record_rejection(
+                turn,
+                "dispatch_product_action",
+                args,
+                f"Product '{product_id}' does not exist in 2035 Goheung world data. Available: {sorted(self.products_by_id.keys())}.",
+            )
+        product = self.products_by_id[product_id]
+        allowed_map = {c.actionId: c for c in product.canDo}
+        forbidden_map = {c.code: c for c in product.cannotDo}
+        if action_id in forbidden_map:
+            return self.record_rejection(
+                turn,
+                "dispatch_product_action",
+                args,
+                f"Product '{product_id}' cannot perform '{action_id}' ({forbidden_map[action_id].label.en}).",
+            )
+        if action_id not in allowed_map:
+            return self.record_rejection(
+                turn,
+                "dispatch_product_action",
+                args,
+                f"Action '{action_id}' is not in '{product_id}' allowed capabilities: {sorted(allowed_map.keys())}.",
+            )
+        for txt in (reason_en, reason_ko, msg_en, msg_ko):
+            if contains_medical_diagnosis(txt):
+                return self.record_rejection(turn, "dispatch_product_action", args, "Do not use medical diagnostic expressions.")
+
+        cap_lbl = allowed_map[action_id].label
+
+        if product_id == "autonomous_tractor":
+            target_plot_id = dest_id or "farmland_goheung_01"
+            if target_plot_id not in self.farmlands_by_id:
+                return self.record_rejection(
+                    turn,
+                    "dispatch_product_action",
+                    args,
+                    f"Autonomous farm machine can ONLY operate inside farmland ({sorted(self.farmlands_by_id.keys())}), never at '{target_plot_id}'.",
+                )
+            plot = self.farmlands_by_id[target_plot_id]
+            tillage_pts, tillage_dist = compute_farmland_tillage_path(plot)
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_tractor", 0.0)), 1)
+            if action_id == "till_field":
+                path = tillage_pts
+                dist = tillage_dist
+                dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+                cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+                from_lbl = plot.name
+                to_lbl = plot.name
+            else:  # report_field_status
+                anchor = tillage_pts[-1] if self.actor_busy_until.get("autonomous_tractor", 0.0) > 0 else tillage_pts[0]
+                path = [anchor]
+                dist = 0.0
+                dur = 10.0
+                cost = 0
+                from_lbl = plot.name
+                to_lbl = LocalizedText(en="My Field Status Feed", ko="나의 밭 상태 알림")
+            end_s = round(start_s + dur, 1)
+
+        elif product_id == "home_robot":
+            if dest_id not in ("", "resident_interior", "resident_door", "resident_driveway", self.resident_house.id):
+                return self.record_rejection(
+                    turn,
+                    "dispatch_product_action",
+                    args,
+                    f"Home robot can ONLY move within my house, door, and driveway — cannot go to '{dest_id}'.",
+                )
+            interior = list(self.resident_house.interiorPoint)
+            door = list(self.resident_house.doorPoint)
+            driveway_end = list(self.resident_house.drivewayPolyline[-1])
+            mid = [
+                round((door[0] + driveway_end[0]) * 0.5, 2),
+                round((door[1] + driveway_end[1]) * 0.5, 2),
+                round((door[2] + driveway_end[2]) * 0.5, 2),
+            ]
+            path = [interior, door] if action_id == "open_door" else [door, mid, door]
+            dist = polyline_length_3d(path)
+            dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+            from_lbl = self.resident_house.name
+            to_lbl = LocalizedText(en="Front Porch & Yard", ko="내 집 현관과 마당")
+
+        elif product_id == "delivery_drone":
+            if dest_id not in ("", "resident_driveway", self.resident_house.id):
+                return self.record_rejection(
+                    turn,
+                    "dispatch_product_action",
+                    args,
+                    f"Delivery drone drops small goods at my driveway ('resident_driveway' or '{self.resident_house.id}'), not '{dest_id}'.",
+                )
+            hub = self.pois_by_id["poi_goheung_general_hospital"]
+            door = self.resident_house.doorPoint
+            road_pt = self.resident_house.drivewayPolyline[-1]
+            drop = [round((door[0] + road_pt[0]) * 0.5, 2), round((door[1] + road_pt[1]) * 0.5, 2), round((door[2] + road_pt[2]) * 0.5, 2)]
+            path, dist = compute_drone_flight_path(self.map_data, hub.dronePadPoint, drop)
+            dur = round(dist / max(1.0, product.speedKmh.value / 3.6) + 15.0, 1)
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("delivery_drone", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+            from_lbl = LocalizedText(en="Goheung Drone Hub", ko="고흥 드론 배송 거점")
+            to_lbl = LocalizedText(en="My Driveway Drop Spot", ko="내 집 앞 진입로")
+
+        elif product_id == "autonomous_car":
+            term = self.pois_by_id["poi_goheung_bus_terminal"]
+            if action_id == "pickup_at_home":
+                path, dist = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
+                from_lbl = term.name
+                to_lbl = LocalizedText(en="Front of My Driveway", ko="내 집 진입로 앞")
+            else:
+                hosp = self.pois_by_id["poi_goheung_general_hospital"]
+                path, dist = shortest_road_path(self.map_data, self.resident_house.roadNodeId, hosp.roadNodeId)
+                from_lbl = LocalizedText(en="Front of My Driveway", ko="내 집 진입로 앞")
+                to_lbl = hosp.name
+            dur = round(dist / max(1.0, product.speedKmh.value / 3.6) + 8.0, 1)
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            cost = compute_action_cost_krw(product, self.world.versionMode, dist)
+        else:
+            return self.record_rejection(turn, "dispatch_product_action", args, f"Action '{action_id}' is not applicable in this moment.")
+
+        step = SimulationStep(
+            stepIndex=len(self.steps) + 1,
+            kind="product_action",
+            actorId=product.id,
+            actorLabel=product.name,
+            actionId=action_id,
+            actionLabel=cap_lbl,
+            isSimulatedConnection=False,
+            connectionBadge=None,
+            assumptionBadge="assumption",
+            assumptionNote=None,
+            startSec=start_s,
+            endSec=end_s,
+            durationSeconds=dur,
+            distanceMeters=dist,
+            costKrw=cost,
+            fromLabel=from_lbl,
+            toLabel=to_lbl,
+            path3d=path,
+            reason=LocalizedText(
+                en=sanitize_ai_text(reason_en or "Support morning village work."),
+                ko=sanitize_ai_text(reason_ko or "아침 마을 일과를 돕습니다."),
+            ),
+            messageToResident=LocalizedText(
+                en=sanitize_ai_text(msg_en or "Working alongside you in the morning village."),
+                ko=sanitize_ai_text(msg_ko or "아침 일과에 맞춰 함께 움직입니다."),
+            ),
+        )
+        self.steps.append(step)
+        self.actor_busy_until[product.id] = end_s
+        self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+        self._log_decision(
+            turn,
+            "accepted",
+            "dispatch_product_action",
+            f"Dispatched {product.id}.{action_id} [{start_s}s -> {end_s}s]",
+            f"{product.name.ko} 실행: {cap_lbl.ko} [{start_s}초 → {end_s}초]",
+            f"distance={dist}m, duration={dur}s, cost={cost} KRW",
+            linked_step_index=step.stepIndex,
+        )
+        return {
+            "accepted": True,
+            "stepIndex": step.stepIndex,
+            "productId": product.id,
+            "actionId": action_id,
+            "startSec": start_s,
+            "endSec": end_s,
+            "durationSeconds": dur,
+            "distanceMeters": dist,
+            "costKrw": cost,
+            "commonClockSec": self.common_clock_sec,
+        }
+
+    def handle_guide_resident(self, turn: int, args: dict) -> dict:
+        activity_id = str(args.get("activity_id") or "walk_to_inspect_field").strip()
+        dest_id = str(args.get("destination_id") or "farmland_goheung_01").strip()
+        reason_en = str(args.get("reason_en") or "").strip()
+        reason_ko = str(args.get("reason_ko") or "").strip()
+        msg_en = str(args.get("message_to_resident_en") or "").strip()
+        msg_ko = str(args.get("message_to_resident_ko") or "").strip()
+
+        plot = self.farmlands_by_id.get(dest_id) or self._primary_farmland()
+        path, dist = compute_resident_to_field_walk_path(self.resident_house, plot, self.map_data)
+        dur = round(dist / 1.25 + 6.0, 1)
+        start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("resident_person", 0.0)), 1)
+        end_s = round(start_s + dur, 1)
+
+        step = SimulationStep(
+            stepIndex=len(self.steps) + 1,
+            kind="resident_action",
+            actorId="resident_person",
+            actorLabel=LocalizedText(en="Me (New Resident)", ko="나 (고흥에 온 주민)"),
+            actionId=activity_id,
+            actionLabel=LocalizedText(
+                en="Walk from my front porch to the field edge and inspect the furrows",
+                ko="내 집 마당을 나서 밭가로 걸어가 갈아 놓은 이랑 살피기",
+            ),
+            isSimulatedConnection=False,
+            connectionBadge=None,
+            assumptionBadge=None,
+            assumptionNote=None,
+            startSec=start_s,
+            endSec=end_s,
+            durationSeconds=dur,
+            distanceMeters=dist,
+            costKrw=0,
+            fromLabel=self.resident_house.name,
+            toLabel=plot.name,
+            path3d=path,
+            reason=LocalizedText(
+                en=sanitize_ai_text(reason_en or "Step out to the sunlit field edge and check the soil yourself."),
+                ko=sanitize_ai_text(reason_ko or "아침 햇살 속 밭가로 걸어 나가 직접 흙과 이랑 상태를 살핍니다."),
+            ),
+            messageToResident=LocalizedText(
+                en=sanitize_ai_text(msg_en or "You walk out along the lane beside your house to inspect the freshly tilled rows."),
+                ko=sanitize_ai_text(msg_ko or "집 옆 오솔길을 따라 밭가로 나가 방금 갈아 놓은 고른 이랑을 직접 살펴봅니다."),
+            ),
+        )
+        self.steps.append(step)
+        self.actor_busy_until["resident_person"] = end_s
+        self.common_clock_sec = round(self.common_clock_sec + 1.0, 1)
+        self._log_decision(
+            turn,
+            "accepted",
+            "guide_resident_activity",
+            f"Resident walked to field edge [{start_s}s -> {end_s}s]",
+            f"나의 이동: 집 마당 → 밭가 결과 확인 [{start_s}초 → {end_s}초]",
+            f"distance={dist}m, duration={dur}s, cost=0 KRW",
+            linked_step_index=step.stepIndex,
+        )
+        return {
+            "accepted": True,
+            "stepIndex": step.stepIndex,
+            "actorId": "resident_person",
+            "activityId": activity_id,
+            "startSec": start_s,
+            "endSec": end_s,
+            "durationSeconds": dur,
+            "distanceMeters": dist,
+            "costKrw": 0,
+            "commonClockSec": self.common_clock_sec,
+        }
+
+    def handle_finish_moment(self, turn: int, args: dict) -> dict:
+        en = str(args.get("closing_message_en") or "").strip()
+        ko = str(args.get("closing_message_ko") or "").strip()
+        if not self.steps:
+            return self.record_rejection(
+                turn,
+                "finish_moment",
+                args,
+                "Cannot finish the moment before at least one village action has occurred.",
+            )
+        if contains_medical_diagnosis(en) or contains_medical_diagnosis(ko):
+            return self.record_rejection(turn, "finish_moment", args, "Do not use diagnostic expressions.")
+        self.closing_message = LocalizedText(
+            en=sanitize_ai_text(en or "Your morning field work in Goheung wrapped up smoothly."),
+            ko=sanitize_ai_text(ko or "고흥에서의 첫날 아침 밭일이 가볍게 마무리되었습니다."),
+        )
+        self.completed = True
+        tot_s = self.total_elapsed_seconds()
+        tot_c = self.total_cost_krw()
+        self._log_decision(
+            turn,
+            "accepted",
+            "finish_moment",
+            f"Finished {self.moment.momentId} moment ({tot_s}s, {tot_c} KRW)",
+            f"{self.moment.title.ko} 마무리 ({tot_s}초, {tot_c}원)",
+            self.closing_message.ko,
+        )
+        return {
+            "accepted": True,
+            "completed": True,
+            "totalElapsedSeconds": tot_s,
+            "totalCostKrw": tot_c,
+            "cumulativeElapsedSeconds": round(self.carry_over_sec + tot_s, 1),
+            "cumulativeCostKrw": self.carry_over_cost_krw + tot_c,
+        }
+
+    def total_elapsed_seconds(self) -> float:
+        if not self.steps:
+            return 0.0
+        return round(max(s.endSec for s in self.steps), 1)
+
+    def total_cost_krw(self) -> int:
+        return int(sum(s.costKrw for s in self.steps))
+
+    def build_response(
+        self,
+        execution_source: ExecutionSource,
+        saved_from_live_gemini: bool,
+        model_used: str,
+        executed_at_date: str | None = None,
+        executed_at_iso: str | None = None,
+        token_usage: TokenUsage | None = None,
+        fallback_reason: str | None = None,
+    ) -> SimulationResponse:
+        if self.refused_unrelated and self.refusal_message is not None:
+            incident = self.refusal_message
+            closing = self.refusal_message
+        else:
+            incident = self.scene_summary or LocalizedText(
+                en="Sunlight fills the lane in front of your new home in Goheung as morning field work begins.",
+                ko="새로 자리 잡은 고흥 집 앞 골목과 밭 위로 밝은 아침 햇살이 번지며 하루가 시작됩니다.",
+            )
+            closing = self.closing_message or LocalizedText(
+                en="The autonomous farm machine tilled the rows while you checked the fresh soil beside your home.",
+                ko="자율 농기계가 고르게 갈아 놓은 밭 상태를 직접 살피며 아침 일과를 마쳤습니다.",
+            )
+
+        tot_s = self.total_elapsed_seconds()
+        tot_c = self.total_cost_krw()
+        qa = evaluate_moment_qa(
+            steps=self.steps,
+            incident_summary=incident,
+            closing_message=closing,
+            total_elapsed_seconds=tot_s,
+            total_cost_krw=tot_c,
+            world=self.world,
+            map_data=self.map_data,
+            refused_unrelated=self.refused_unrelated,
+        )
+        return SimulationResponse(
+            scenarioId=f"{self.world.worldId}_{self.moment.momentId}",
+            momentId=self.moment.momentId,
+            timeOfDay=self.moment.timeOfDay,
+            choiceId=self.choice_id,
+            userQuestion=self.user_question,
+            refusedUnrelatedQuestion=self.refused_unrelated,
+            refusalMessage=self.refusal_message,
+            conditionCode=None,
+            regionId=self.world.regionId,
+            year=self.world.year,
+            versionMode=self.world.versionMode,
+            executionSource=execution_source,
+            savedFromLiveGemini=saved_from_live_gemini,
+            modelUsed=model_used,
+            executedAtDate=executed_at_date,
+            executedAtIso=executed_at_iso,
+            tokenUsage=token_usage or TokenUsage(),
+            fallbackReason=fallback_reason,
+            incidentSummary=incident,
+            closingMessage=closing,
+            steps=self.steps,
+            rejectedAttempts=self.rejected_attempts,
+            decisionLog=self.decision_log,
+            totalElapsedSeconds=tot_s,
+            totalCostKrw=tot_c,
+            carryOverElapsedSeconds=round(self.carry_over_sec, 1),
+            carryOverCostKrw=self.carry_over_cost_krw,
+            cumulativeElapsedSeconds=round(self.carry_over_sec + tot_s, 1),
+            cumulativeCostKrw=self.carry_over_cost_krw + tot_c,
+            handoverDurationSeconds=0.0,
+            onCallPreNotified=False,
+            qaSummary=qa,
+        )

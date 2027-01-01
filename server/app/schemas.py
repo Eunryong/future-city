@@ -6,7 +6,15 @@ from pydantic import BaseModel, Field
 EpistemicBasis = Literal["fact", "plan", "assumption"]
 VersionMode = Literal["ideal", "reality"]
 ConditionCode = Literal["A", "B", "C"]
-StepKind = Literal["product_action", "medical_contact", "ambulance_dispatch", "hospital_handover"]
+MomentId = Literal["morning", "afternoon", "evening", "night"]
+TimeOfDay = Literal["morning", "afternoon", "evening", "night", "day"]
+StepKind = Literal[
+    "product_action",
+    "resident_action",
+    "medical_contact",
+    "ambulance_dispatch",
+    "hospital_handover",
+]
 ExecutionSource = Literal["live_gemini", "saved_gemini_replay", "deterministic_test_fixture"]
 
 
@@ -74,6 +82,47 @@ class Waterway(BaseModel):
     points: list[list[float]]
 
 
+class FarmlandPlot(BaseModel):
+    id: str
+    name: LocalizedText
+    isModel: bool
+    source: Literal["osm", "model"]
+    crop: str
+    minX: float
+    maxX: float
+    minZ: float
+    maxZ: float
+    baseY: float
+    polygon: list[list[float]]
+    inspectionPoint: list[float]
+
+
+class VillageStopItem(BaseModel):
+    id: str
+    name: LocalizedText
+    roadNodeId: str
+    x: float
+    y: float
+    z: float
+    yawRad: float
+
+
+class StreetlightItem(BaseModel):
+    x: float
+    y: float
+    z: float
+    yawRad: float
+
+
+class TreePlacementItem(BaseModel):
+    x: float
+    y: float
+    z: float
+    variant: int
+    scale: float
+    yawRad: float
+
+
 class NightEmergencyInfo(BaseModel):
     available: bool
     basis: EpistemicBasis
@@ -101,6 +150,8 @@ class HouseItem(BaseModel):
     buildingId: str
     isModel: bool
     isResidentHome: bool
+    houseVariant: int = 0
+    yawRad: float = 0.0
     modelBadge: LocalizedText
     name: LocalizedText
     roadNodeId: str
@@ -116,6 +167,8 @@ class BuildingBox(BaseModel):
     kind: Literal["osm_facility", "osm_building", "model_house"]
     category: str
     isModelHouse: bool
+    houseVariant: int | None = None
+    yawRad: float | None = None
     name: LocalizedText | None = None
     minX: float
     maxX: float
@@ -134,6 +187,10 @@ class RegionMapData(BaseModel):
     roadNodes: list[RoadNode]
     roadEdges: list[RoadEdge]
     waterways: list[Waterway]
+    farmlands: list[FarmlandPlot] = Field(default_factory=list)
+    stops: list[VillageStopItem] = Field(default_factory=list)
+    streetlights: list[StreetlightItem] = Field(default_factory=list)
+    trees: list[TreePlacementItem] = Field(default_factory=list)
     pois: list[PoiItem]
     houses: list[HouseItem]
     buildings: list[BuildingBox]
@@ -193,7 +250,8 @@ class ProductAvailability(BaseModel):
 class ProductSpec(BaseModel):
     id: str
     name: LocalizedText
-    modelShape: Literal["wrist_ring", "biped_capsule", "quad_rotor", "rounded_pod"]
+    modelShape: Literal["wrist_ring", "biped_capsule", "quad_rotor", "rounded_pod", "farm_tractor"]
+    glbAsset: str | None = None
     canDo: list[ProductCapability]
     cannotDo: list[ProductLimitation]
     movementDomain: Literal[
@@ -201,15 +259,11 @@ class ProductSpec(BaseModel):
         "resident_home_and_driveway_only",
         "airspace_avoiding_buildings",
         "road_network_only",
+        "farmland_only",
     ]
     speedKmh: SpeedSpec
     costPolicy: dict[str, CostModeSpec]
     availability: ProductAvailability
-
-
-class ProductCatalog(BaseModel):
-    catalogVersion: str
-    products: list[ProductSpec]
 
 
 class OsmFacilityRow(BaseModel):
@@ -242,6 +296,55 @@ class RegionMeta(BaseModel):
 class PredictionReasons(BaseModel):
     headline: LocalizedText
     points: list[LocalizedText]
+
+
+class ArrivalIntro(BaseModel):
+    headline: LocalizedText
+    body: LocalizedText
+
+
+class WorldFacilityItem(BaseModel):
+    id: str
+    kind: str
+    name: LocalizedText
+    basis: EpistemicBasis
+    note: LocalizedText
+
+
+class MomentChoiceItem(BaseModel):
+    choiceId: str
+    isDefault: bool
+    label: LocalizedText
+    intentSummary: str
+
+
+class DayMomentConfig(BaseModel):
+    momentId: MomentId
+    order: int
+    timeOfDay: Literal["morning", "afternoon", "evening", "night"]
+    localClockLabel: str
+    title: LocalizedText
+    prompt: LocalizedText
+    questionPlaceholder: LocalizedText
+    choices: list[MomentChoiceItem]
+
+
+class WorldData(BaseModel):
+    worldId: str
+    regionId: str
+    year: int
+    versionMode: VersionMode
+    worldDataStatus: Literal["human_temporary", "gemini_generated"]
+    worldDataBadge: LocalizedText
+    worldDataNote: LocalizedText
+    isPost2027Prediction: bool
+    predictionBanner: LocalizedText
+    predictionReasons: PredictionReasons
+    arrivalIntro: ArrivalIntro
+    monthlyLivingCost: MonthlyLivingCostItem
+    products: list[ProductSpec]
+    facilities: list[WorldFacilityItem]
+    moments: list[DayMomentConfig]
 
 
 class ResidentProfile(BaseModel):
@@ -305,7 +408,7 @@ class ScenarioConfig(BaseModel):
     regionId: str
     year: int
     versionMode: VersionMode
-    timeOfDay: Literal["night", "day"]
+    timeOfDay: TimeOfDay
     localClockLabel: str
     title: LocalizedText
     conditionBadge: LocalizedText
@@ -389,17 +492,25 @@ class QaVerificationSummary(BaseModel):
     housesOffRoadsValid: bool
     commonClockValid: bool
     noMedicalDiagnosisValid: bool
-    nonEssentialNoDelayValid: bool
-    connected119BeforeMoveValid: bool
-    conditionRulesValid: bool
-    handoverSpeedupValid: bool
-    residentNoOutdoorWaitValid: bool
+    nonEssentialNoDelayValid: bool = True
+    connected119BeforeMoveValid: bool = True
+    conditionRulesValid: bool = True
+    handoverSpeedupValid: bool = True
+    residentNoOutdoorWaitValid: bool = True
+    worldProductsValid: bool = True
+    farmlandBoundsValid: bool = True
     violations: list[str]
 
 
 class SimulationResponse(BaseModel):
     scenarioId: str
-    conditionCode: ConditionCode
+    momentId: MomentId = "night"
+    timeOfDay: Literal["morning", "afternoon", "evening", "night"] = "night"
+    choiceId: str | None = None
+    userQuestion: str | None = None
+    refusedUnrelatedQuestion: bool = False
+    refusalMessage: LocalizedText | None = None
+    conditionCode: ConditionCode | None = None
     regionId: str
     year: int
     versionMode: VersionMode
@@ -417,18 +528,25 @@ class SimulationResponse(BaseModel):
     decisionLog: list[DecisionLogEntry]
     totalElapsedSeconds: float
     totalCostKrw: int
-    handoverDurationSeconds: float
-    onCallPreNotified: bool
+    carryOverElapsedSeconds: float = 0.0
+    carryOverCostKrw: int = 0
+    cumulativeElapsedSeconds: float = 0.0
+    cumulativeCostKrw: int = 0
+    handoverDurationSeconds: float = 0.0
+    onCallPreNotified: bool = False
     qaSummary: QaVerificationSummary
 
 
 class BootstrapResponse(BaseModel):
+    world: WorldData
     region: RegionMeta
     scenario: ScenarioConfig
     availableScenarios: list[ScenarioSummaryItem]
     products: list[ProductSpec]
     map: RegionMapData
     terrain: TerrainData
+    activeMomentId: MomentId = "morning"
+    savedMorningReplay: SimulationResponse | None = None
     savedReplay: SimulationResponse | None = None
 
 
@@ -437,6 +555,17 @@ class SimulateRequest(BaseModel):
     year: int = Field(default=2035)
     versionMode: VersionMode = Field(default="ideal")
     scenarioId: str = Field(default="goheung_2035_ideal_night_a")
+
+
+class SimulateMomentRequest(BaseModel):
+    regionId: str = Field(default="goheung")
+    year: int = Field(default=2035)
+    versionMode: VersionMode = Field(default="ideal")
+    momentId: MomentId = Field(default="morning")
+    choiceId: str | None = Field(default="morning_till_and_inspect")
+    userQuestion: str | None = None
+    carryOverElapsedSeconds: float = 0.0
+    carryOverCostKrw: int = 0
 
 
 class HealthResponse(BaseModel):

@@ -6,7 +6,6 @@ from pathlib import Path
 
 from .config import DATA_DIR
 from .schemas import (
-    ProductCatalog,
     ProductSpec,
     RegionMapData,
     RegionMeta,
@@ -14,6 +13,7 @@ from .schemas import (
     ScenarioSummaryItem,
     SimulationResponse,
     TerrainData,
+    WorldData,
 )
 
 LEGACY_SCENARIO_ALIASES = {
@@ -32,13 +32,21 @@ def _read_json(path: Path) -> dict:
 
 
 @lru_cache(maxsize=8)
-def load_product_catalog() -> ProductCatalog:
-    return ProductCatalog.model_validate(_read_json(DATA_DIR / "products" / "catalog.json"))
+def load_world_data(
+    region_id: str = "goheung", year: int = 2035, version_mode: str = "ideal"
+) -> WorldData:
+    """Single source of truth for a village's products, prices, facilities, and prediction rationale."""
+    world_path = DATA_DIR / "worlds" / region_id / f"{year}-{version_mode}.json"
+    return WorldData.model_validate(_read_json(world_path))
 
 
-def load_products_for_year(year: int) -> list[ProductSpec]:
-    catalog = load_product_catalog()
-    return [p for p in catalog.products if p.availability.availableFromYear <= year]
+def load_products_for_year(
+    year: int, region_id: str = "goheung", version_mode: str = "ideal"
+) -> list[ProductSpec]:
+    # Read strictly from the unified world file (e.g. data/worlds/goheung/2035-ideal.json)
+    world_file_year = 2035
+    world = load_world_data(region_id=region_id, year=world_file_year, version_mode=version_mode)
+    return [p for p in world.products if p.availability.availableFromYear <= year]
 
 
 @lru_cache(maxsize=8)
@@ -46,7 +54,6 @@ def load_region_meta(region_id: str) -> RegionMeta:
     return RegionMeta.model_validate(_read_json(DATA_DIR / "regions" / region_id / "region.json"))
 
 
-@lru_cache(maxsize=8)
 def load_region_map(region_id: str) -> RegionMapData:
     return RegionMapData.model_validate(_read_json(DATA_DIR / "regions" / region_id / "map.json"))
 
@@ -83,9 +90,14 @@ def list_scenarios_for_region(region_id: str, year: int, version_mode: str) -> l
     return items
 
 
-def load_saved_replay_if_exists(scenario_id: str) -> SimulationResponse | None:
-    resolved = resolve_scenario_id(scenario_id)
+def load_saved_replay_if_exists(replay_id: str) -> SimulationResponse | None:
+    resolved = resolve_scenario_id(replay_id)
     path = DATA_DIR / "replays" / f"{resolved}.json"
     if not path.exists():
         return None
-    return SimulationResponse.model_validate(_read_json(path))
+    resp = SimulationResponse.model_validate(_read_json(path))
+    if resp.cumulativeElapsedSeconds == 0.0 and resp.totalElapsedSeconds > 0.0:
+        resp.cumulativeElapsedSeconds = round(resp.carryOverElapsedSeconds + resp.totalElapsedSeconds, 1)
+    if resp.cumulativeCostKrw == 0 and resp.totalCostKrw > 0:
+        resp.cumulativeCostKrw = resp.carryOverCostKrw + resp.totalCostKrw
+    return resp
