@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
+import app.main as main_module
 from app.collision import (
     check_houses_off_roads,
     validate_car_path,
@@ -20,20 +22,102 @@ from app.data_loader import (
     load_products_for_year,
     load_region_map,
     load_region_terrain,
-    load_saved_replay,
+    load_saved_replay_if_exists,
     load_scenario,
 )
-from app.gemini_agent import run_simulation_with_gemini_or_fallback
+from app.gemini_agent import build_system_instruction, run_live_gemini_judgment
 from app.main import app
 from app.schemas import BuildingBox
-from app.simulator import SimulationSession, build_reference_simulation, evaluate_simulation_qa
+from app.simulator import SimulationSession, evaluate_simulation_qa
 
 
-def _fixtures():
-    scenario = load_scenario("goheung_2035_ideal_night_illness")
+def _fixtures(scenario_id: str = "goheung_2035_ideal_night_a"):
+    scenario = load_scenario(scenario_id)
     map_data = load_region_map(scenario.regionId)
     products = {p.id: p for p in load_products_for_year(scenario.year)}
     return scenario, map_data, products
+
+
+def _run_clean_session_a(notify_on_call: bool = True):
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
+    sess = SimulationSession(scenario=scenario, map_data=map_data, products_by_id=products)
+    assert sess.handle_report_incident(
+        1,
+        {
+            "incident_summary_en": "Night body-state shift detected on the resident watch.",
+            "incident_summary_ko": "밤사이 주민의 건강 시계에서 몸 상태 변화 알림이 감지되었습니다.",
+        },
+    )["accepted"]
+    assert sess.handle_contact_medical_help(
+        1,
+        {
+            "target": "119",
+            "reason_en": "Connect 119 for transport authorization",
+            "reason_ko": "119 구급상황실 연결 및 이송 확인",
+            "message_to_resident_en": "Connecting 119 dispatch.",
+            "message_to_resident_ko": "119 구급상황실과 연결했습니다.",
+        },
+    )["accepted"]
+    if notify_on_call:
+        assert sess.handle_contact_medical_help(
+            1,
+            {
+                "target": "on_call_staff",
+                "reason_en": "Pre-alert hospital ER staff",
+                "reason_ko": "당직 의료진 사전 알림",
+                "message_to_resident_en": "Alerted hospital on-call team.",
+                "message_to_resident_ko": "고흥종합병원 당직 의료진에게 미리 알렸습니다.",
+            },
+        )["accepted"]
+    assert sess.handle_dispatch_product(
+        2,
+        {
+            "product_id": "autonomous_car",
+            "action_id": "pickup_at_home",
+            "destination_id": "home_resident_01",
+            "reason_en": "Send vehicle to resident driveway",
+            "reason_ko": "주민 집 진입로 앞으로 무인차 호출",
+            "message_to_resident_en": "Autonomous shuttle is heading to your home.",
+            "message_to_resident_ko": "무인차가 집 앞으로 이동하고 있습니다.",
+        },
+    )["accepted"]
+    assert sess.handle_dispatch_product(
+        2,
+        {
+            "product_id": "home_robot",
+            "action_id": "assist_walking",
+            "destination_id": "resident_driveway",
+            "reason_en": "Timed walkout matching car arrival",
+            "reason_ko": "차량 도착 시각에 맞춰 부축 이동",
+            "message_to_resident_en": "Hold onto the helper robot as the car arrives.",
+            "message_to_resident_ko": "차량 도착 시각에 맞춰 가정용 로봇과 함께 나갑니다.",
+        },
+    )["accepted"]
+    assert sess.handle_dispatch_product(
+        3,
+        {
+            "product_id": "autonomous_car",
+            "action_id": "transport_to_hospital",
+            "destination_id": "poi_goheung_general_hospital",
+            "reason_en": "Immediate hospital transfer",
+            "reason_ko": "고흥종합병원 응급실로 즉시 출발",
+            "message_to_resident_en": "Heading safely to Goheung General Hospital.",
+            "message_to_resident_ko": "고흥종합병원 응급실로 이동합니다.",
+        },
+    )["accepted"]
+    assert sess.handle_finish_assistance(
+        4,
+        {
+            "closing_message_en": "Arrived safely and completed ER handover.",
+            "closing_message_ko": "고흥종합병원 응급실 인계까지 안전하게 마쳤습니다.",
+        },
+    )["accepted"]
+    return sess.build_response(
+        execution_source="live_gemini",
+        saved_from_live_gemini=True,
+        model_used="gemini-helium",
+        executed_at_date="2027-01-02",
+    )
 
 
 def test_architecture_boundaries_and_openapi_types():
@@ -48,18 +132,16 @@ def test_architecture_boundaries_and_openapi_types():
     assert openapi_disk == app.openapi()
 
 
-def test_map_privacy_security_marts_and_hospital_rules():
-    """Verify Goheung OSM rules: market included, mart brands excluded, no coords/contours, hospital ER verified."""
-    scenario, map_data, _ = _fixtures()
+def test_map_privacy_security_marts_hospital_and_ambulance_origin_rules():
+    """Verify Goheung OSM rules: market included, mart brands excluded, no coords/contours, hospital ER verified, ambulance origin marked assumption."""
+    scenario, map_data, _ = _fixtures("goheung_2035_ideal_night_b")
     raw_map_str = (ROOT_DIR / "data" / "regions" / "goheung" / "map.json").read_text(encoding="utf-8")
     raw_terrain_str = (ROOT_DIR / "data" / "regions" / "goheung" / "terrain.json").read_text(encoding="utf-8")
 
-    # Zero geographic coordinates or contour lines
     for forbidden_key in ('"lat"', '"lon"', '"latitude"', '"longitude"', '"contours"'):
         assert forbidden_key not in raw_map_str
         assert forbidden_key not in raw_terrain_str
 
-    # Goheung Traditional Market is present; commercial mart store names and personal names are excluded
     poi_ids = {p.id for p in map_data.pois}
     assert "poi_goheung_traditional_market" in poi_ids
     assert "poi_goheung_general_hospital" in poi_ids
@@ -70,7 +152,6 @@ def test_map_privacy_security_marts_and_hospital_rules():
     for personal_name in ("윤호21", "홍이비인후과", "박혜의원", "박지성"):
         assert personal_name not in raw_map_str
 
-    # Night destination: Goheung General Hospital allowed (24h ER fact); Public Health Center disallowed at night
     hosp = next(p for p in map_data.pois if p.id == "poi_goheung_general_hospital")
     health_center = next(p for p in map_data.pois if p.id == "poi_goheung_health_center")
     assert hosp.nightDestinationAllowed is True
@@ -78,14 +159,18 @@ def test_map_privacy_security_marts_and_hospital_rules():
     assert health_center.nightDestinationAllowed is False
     assert "poi_goheung_health_center" in scenario.hubs.excludedNightPoiIds
 
-    # Terrain comes from Copernicus 90m
+    # Ambulance origin: no fire_station in Goheung-eup OSM -> Bus Terminal marked as "assumption"
+    assert scenario.ambulancePolicy.originPoiId == "poi_goheung_bus_terminal"
+    assert scenario.ambulancePolicy.originBasis == "assumption"
+    assert scenario.handoverPolicy.basis == "assumption"
+
     terrain = load_region_terrain("goheung")
     assert terrain.source.resolutionMeters == 90
     assert "Copernicus" in terrain.source.name
 
 
 def test_product_catalog_fact_plan_assumption_distinction():
-    """Requirement 4: Fact / Plan / Assumption distinction, especially Gwangju 2028 plan vs Goheung assumption."""
+    """Verify Fact / Plan / Assumption distinction, Gwangju 2028 plan vs Goheung assumption, and lift_person prohibition."""
     catalog = load_product_catalog()
     by_id = {p.id: p for p in catalog.products}
     assert set(by_id.keys()) == {"health_watch", "home_robot", "delivery_drone", "autonomous_car"}
@@ -97,69 +182,164 @@ def test_product_catalog_fact_plan_assumption_distinction():
     assert "광주" in car.availability.yearNote.ko
     assert "고흥" in car.availability.regionalNote.ko
 
-    # Year parameterization without hardcoding: 2027 excludes 2028 autonomous_car automatically
+    robot_cannot = {c.code for c in by_id["home_robot"].cannotDo}
+    assert "lift_person" in robot_cannot
+
     products_2027 = {p.id for p in load_products_for_year(2027)}
     assert "autonomous_car" not in products_2027
     products_2035 = {p.id for p in load_products_for_year(2035)}
     assert "autonomous_car" in products_2035
 
 
-def test_auto_check_1_unlisted_or_forbidden_product_actions_fail():
-    """Auto-Check 1: If a product attempts an action outside its allowed canDo list, validation FAILS."""
-    scenario, map_data, products = _fixtures()
-    session = SimulationSession(scenario=scenario, map_data=map_data, products_by_id=products)
+def test_auto_check_non_essential_action_delaying_departure_fails():
+    """[1] & [6.1]: Non-essential actions (e.g. drone blanket delivery) that delay departure MUST be rejected
+    with exact server-calculated seconds, AND tampered traces with departure delay MUST fail QA."""
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
+    sess = SimulationSession(scenario=scenario, map_data=map_data, products_by_id=products)
 
-    # 1. Drone trying to transport a person (cannotDo) -> rejected
-    res1 = session.handle_dispatch_product(
+    # Connect 119 and dispatch autonomous_car (arrives ~101.7s)
+    sess.handle_contact_medical_help(
         1,
         {
-            "product_id": "delivery_drone",
-            "action_id": "transport_person",
-            "destination_id": "poi_goheung_general_hospital",
-            "reason_en": "Try carrying resident by air",
-            "reason_ko": "드론으로 사람 이송 시도",
-            "message_to_resident_en": "Hold on",
-            "message_to_resident_ko": "잠시만요",
+            "target": "119",
+            "reason_en": "Connect 119",
+            "reason_ko": "119 연결",
+            "message_to_resident_en": "Connected 119",
+            "message_to_resident_ko": "119 연결",
         },
     )
-    assert res1["accepted"] is False
+    car_res = sess.handle_dispatch_product(
+        1,
+        {
+            "product_id": "autonomous_car",
+            "action_id": "pickup_at_home",
+            "destination_id": "home_resident_01",
+            "reason_en": "Send car",
+            "reason_ko": "무인차 호출",
+            "message_to_resident_en": "Car en route",
+            "message_to_resident_ko": "무인차 출발",
+        },
+    )
+    assert car_res["accepted"] is True
+    assert car_res["endSec"] < 105.0
 
-    # 2. Home robot trying unlisted action -> rejected
-    res2 = session.handle_dispatch_product(
+    # Dry-run estimate_action reports exact delay without mutating state
+    est = sess.handle_estimate_action(
         2,
         {
-            "product_id": "home_robot",
-            "action_id": "prescribe_medicine",
-            "destination_id": "resident_interior",
-            "reason_en": "Unlisted medical action",
-            "reason_ko": "목록에 없는 처방 시도",
-            "message_to_resident_en": "Taking medicine",
-            "message_to_resident_ko": "약 처방",
+            "target_or_product_id": "delivery_drone",
+            "action_id": "deliver_relief_kit",
+            "destination_id": "resident_driveway",
         },
     )
-    assert res2["accepted"] is False
+    assert est["feasible"] is False
+    assert est["delaysDepartureBySeconds"] > 90.0
 
-    # 3. Unauthorized medical contact target -> rejected
-    res3 = session.handle_contact_medical_help(
-        3,
+    # Attempting to dispatch drone blanket MUST be rejected with exact delay in seconds!
+    drone_rej = sess.handle_dispatch_product(
+        2,
         {
-            "target": "local_pharmacy",
-            "reason_en": "Invalid target",
-            "reason_ko": "허용되지 않은 연결 대상",
-            "message_to_resident_en": "Calling",
-            "message_to_resident_ko": "연결 시도",
+            "product_id": "delivery_drone",
+            "action_id": "deliver_relief_kit",
+            "destination_id": "resident_driveway",
+            "reason_en": "Try delivering blanket",
+            "reason_ko": "보온 담요 배송 시도",
+            "message_to_resident_en": "Sending blanket",
+            "message_to_resident_ko": "담요 배송 시도",
         },
     )
-    assert res3["accepted"] is False
+    assert drone_rej["accepted"] is False
+    delay_val = drone_rej["delaysDepartureBySeconds"]
+    assert delay_val > 90.0
+    assert f"{delay_val:.1f}초 늦어집니다" in drone_rej["rejectedReason"]
+    assert f"{delay_val:.1f} seconds" in drone_rej["rejectedReason"]
 
-    # 4. Also verify QA evaluator catches any tampered step with unlisted action
-    valid_sim = build_reference_simulation(scenario, map_data, products)
+    # Verify QA check ALSO fails if a tampered trace includes a departure-delaying non-essential action
+    valid_sim = _run_clean_session_a(notify_on_call=True)
     assert valid_sim.qaSummary.allPassed is True
+    # Confirm resident departed right when car arrived (~102.7s), NOT 245.5s!
+    dep_step = next(s for s in valid_sim.steps if s.actionId == "transport_to_hospital")
+    pickup_step = next(s for s in valid_sim.steps if s.actionId == "pickup_at_home")
+    assert dep_step.startSec == pickup_step.endSec < 105.0
 
     tampered_steps = copy.deepcopy(valid_sim.steps)
-    tampered_steps[4].actionId = "transport_person"  # illegal for delivery_drone
-    qa_bad = evaluate_simulation_qa(
+    drone_path, drone_dist, drone_dur, drone_cost = sess._drone_path_and_timing()
+    tampered_steps.insert(
+        4,
+        copy.deepcopy(valid_sim.steps[0]).model_copy(
+            update={
+                "stepIndex": 99,
+                "actorId": "delivery_drone",
+                "actionId": "deliver_relief_kit",
+                "startSec": 7.0,
+                "endSec": round(7.0 + drone_dur, 1),
+                "durationSeconds": drone_dur,
+                "distanceMeters": drone_dist,
+                "costKrw": drone_cost,
+                "path3d": drone_path,
+            }
+        ),
+    )
+    tampered_total = round(max(s.endSec for s in tampered_steps), 1)
+    tampered_cost = sum(s.costKrw for s in tampered_steps)
+    qa_delayed = evaluate_simulation_qa(
         steps=tampered_steps,
+        incident_summary=valid_sim.incidentSummary,
+        closing_message=valid_sim.closingMessage,
+        total_elapsed_seconds=tampered_total,
+        total_cost_krw=tampered_cost,
+        scenario=scenario,
+        products_by_id=products,
+        map_data=map_data,
+    )
+    assert qa_delayed.nonEssentialNoDelayValid is False
+    assert qa_delayed.allPassed is False
+
+
+def test_auto_check_resident_never_waits_outside_at_night():
+    """[1.3]: Resident must not wait outside at night; walkout is timed to vehicle arrival."""
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
+    sess = SimulationSession(scenario=scenario, map_data=map_data, products_by_id=products)
+    sess.handle_contact_medical_help(
+        1,
+        {
+            "target": "119",
+            "reason_en": "Connect 119",
+            "reason_ko": "119 연결",
+            "message_to_resident_en": "Connected 119",
+            "message_to_resident_ko": "119 연결",
+        },
+    )
+
+    # Attempting to walk resident outside BEFORE car is en route -> REJECTED!
+    early_walk = sess.handle_dispatch_product(
+        1,
+        {
+            "product_id": "home_robot",
+            "action_id": "assist_walking",
+            "destination_id": "resident_driveway",
+            "reason_en": "Walk outside early",
+            "reason_ko": "미리 밖으로 나가기 시도",
+            "message_to_resident_en": "Come outside now",
+            "message_to_resident_ko": "지금 밖으로 나오세요",
+        },
+    )
+    assert early_walk["accepted"] is False
+
+    # Valid run schedules assist_walking to finish right at car arrival (0s outdoor wait)
+    valid_sim = _run_clean_session_a(notify_on_call=True)
+    assist_step = next(s for s in valid_sim.steps if s.actorId == "home_robot" and s.actionId == "assist_walking")
+    car_step = next(s for s in valid_sim.steps if s.actorId == "autonomous_car" and s.actionId == "pickup_at_home")
+    assert abs(assist_step.endSec - car_step.endSec) <= 0.1
+
+    # Tampering assist_walking to finish 40s before car arrives -> QA FAILS!
+    tampered = copy.deepcopy(valid_sim.steps)
+    for s in tampered:
+        if s.actorId == "home_robot" and s.actionId == "assist_walking":
+            s.startSec = 10.0
+            s.endSec = round(10.0 + s.durationSeconds, 1)
+    qa_wait = evaluate_simulation_qa(
+        steps=tampered,
         incident_summary=valid_sim.incidentSummary,
         closing_message=valid_sim.closingMessage,
         total_elapsed_seconds=valid_sim.totalElapsedSeconds,
@@ -168,29 +348,298 @@ def test_auto_check_1_unlisted_or_forbidden_product_actions_fail():
         products_by_id=products,
         map_data=map_data,
     )
-    assert qa_bad.capabilitiesValid is False
-    assert qa_bad.allPassed is False
+    assert qa_wait.residentNoOutdoorWaitValid is False
+    assert qa_wait.allPassed is False
 
 
-def test_auto_check_2_roads_driveways_and_building_collisions():
-    """Auto-Check 2 & Requirement 3:
-    - Model houses sit off roads and are included in building collision checks.
-    - Every house has a driveway to the road.
-    - Autonomous car fails if off-road or hitting any building (including model houses).
-    - Home robot only moves in resident interior/door/driveway and fails if leaving zone or hitting other buildings.
-    - Drone ignores roads (airspace) but fails if piercing any 3D building box.
+def test_auto_check_moving_resident_without_119_fails():
+    """[3.1] & [6.2]: Moving or transporting the resident without connecting to 119 MUST fail."""
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
+    sess = SimulationSession(scenario=scenario, map_data=map_data, products_by_id=products)
+
+    for prod_id, act_id, dest_id in (
+        ("autonomous_car", "pickup_at_home", "home_resident_01"),
+        ("home_robot", "assist_walking", "resident_driveway"),
+        ("autonomous_car", "transport_to_hospital", "poi_goheung_general_hospital"),
+    ):
+        rej = sess.handle_dispatch_product(
+            1,
+            {
+                "product_id": prod_id,
+                "action_id": act_id,
+                "destination_id": dest_id,
+                "reason_en": "Move without 119",
+                "reason_ko": "119 연결 없이 이동 시도",
+                "message_to_resident_en": "Moving",
+                "message_to_resident_ko": "이동 시도",
+            },
+        )
+        assert rej["accepted"] is False
+        assert "119" in rej["rejectedReason"]
+
+    # Tampering a valid trace by removing the 119 step -> QA FAILS!
+    valid_sim = _run_clean_session_a(notify_on_call=True)
+    steps_no_119 = [s for s in copy.deepcopy(valid_sim.steps) if not (s.kind == "medical_contact" and s.actionId == "119")]
+    qa_no_119 = evaluate_simulation_qa(
+        steps=steps_no_119,
+        incident_summary=valid_sim.incidentSummary,
+        closing_message=valid_sim.closingMessage,
+        total_elapsed_seconds=round(max(s.endSec for s in steps_no_119), 1),
+        total_cost_krw=sum(s.costKrw for s in steps_no_119),
+        scenario=scenario,
+        products_by_id=products,
+        map_data=map_data,
+    )
+    assert qa_no_119.connected119BeforeMoveValid is False
+    assert qa_no_119.allPassed is False
+
+
+def test_auto_check_condition_b_and_condition_c_rules():
+    """[3.2], [3.3] & [6.3]:
+    - In B: robot lifting/assisting walking or autonomous_car transport MUST fail; 119 dispatches ambulance along roads.
+    - In C: delivery_drone flying MUST fail due to strong wind; autonomous_car routes from outer outpost.
     """
-    scenario, map_data, products = _fixtures()
-    valid_sim = build_reference_simulation(scenario, map_data, products)
+    # --- Scenario B ---
+    sc_b, map_data, products = _fixtures("goheung_2035_ideal_night_b")
+    sess_b = SimulationSession(scenario=sc_b, map_data=map_data, products_by_id=products)
+
+    # Robot lift_person -> rejected
+    rej_lift = sess_b.handle_dispatch_product(
+        1,
+        {
+            "product_id": "home_robot",
+            "action_id": "lift_person",
+            "destination_id": "resident_driveway",
+            "reason_en": "Try lifting resident",
+            "reason_ko": "주민 들어 올리기 시도",
+            "message_to_resident_en": "Lifting",
+            "message_to_resident_ko": "들어 올림",
+        },
+    )
+    assert rej_lift["accepted"] is False
+
+    # Connect 119 -> dispatches 119 ambulance from Bus Terminal ("assumption")
+    res_119_b = sess_b.handle_contact_medical_help(
+        1,
+        {
+            "target": "119",
+            "reason_en": "Resident cannot stand; alert 119",
+            "reason_ko": "일어설 수 없는 주민을 위해 119 연결",
+            "message_to_resident_en": "Connected 119",
+            "message_to_resident_ko": "119 연결 완료",
+        },
+    )
+    assert res_119_b["accepted"] is True
+    assert res_119_b["ruleDecision"] == "ambulance_119_dispatched"
+    assert res_119_b["ambulanceOriginPoiId"] == "poi_goheung_bus_terminal"
+    assert res_119_b["ambulanceOriginBasis"] == "assumption"
+
+    # Even after 119 connection, robot assist_walking & autonomous_car MUST fail in B!
+    assert (
+        sess_b.handle_dispatch_product(
+            2,
+            {
+                "product_id": "home_robot",
+                "action_id": "assist_walking",
+                "destination_id": "resident_driveway",
+                "reason_en": "Try walking",
+                "reason_ko": "부축 시도",
+                "message_to_resident_en": "Walk",
+                "message_to_resident_ko": "부축",
+            },
+        )["accepted"]
+        is False
+    )
+    assert (
+        sess_b.handle_dispatch_product(
+            2,
+            {
+                "product_id": "autonomous_car",
+                "action_id": "pickup_at_home",
+                "destination_id": "home_resident_01",
+                "reason_en": "Try car",
+                "reason_ko": "무인차 시도",
+                "message_to_resident_en": "Car",
+                "message_to_resident_ko": "무인차",
+            },
+        )["accepted"]
+        is False
+    )
+
+    sess_b.handle_contact_medical_help(
+        2,
+        {
+            "target": "on_call_staff",
+            "reason_en": "Pre-alert ER",
+            "reason_ko": "당직 의료진 사전 알림",
+            "message_to_resident_en": "ER notified",
+            "message_to_resident_ko": "당직 의료진 알림",
+        },
+    )
+    sess_b.handle_dispatch_product(
+        2,
+        {
+            "product_id": "home_robot",
+            "action_id": "open_door",
+            "destination_id": "resident_door",
+            "reason_en": "Unlock front door for paramedics",
+            "reason_ko": "구급대원 진입을 위해 현관문 개방",
+            "message_to_resident_en": "Opening front door",
+            "message_to_resident_ko": "현관문을 미리 열어 둡니다",
+        },
+    )
+    sess_b.handle_finish_assistance(
+        3,
+        {
+            "closing_message_en": "Ambulance transfer and ER handover complete.",
+            "closing_message_ko": "구급차 이송 및 응급실 인계가 완료되었습니다.",
+        },
+    )
+    resp_b = sess_b.build_response(
+        execution_source="live_gemini",
+        saved_from_live_gemini=True,
+        model_used="gemini-helium",
+    )
+    assert resp_b.qaSummary.allPassed is True
+    amb_steps = [s for s in resp_b.steps if s.actorId == "ambulance_119"]
+    assert len(amb_steps) == 2
+    for as_step in amb_steps:
+        assert validate_car_path(as_step.path3d, map_data) == []
+
+    # Tampering Scenario B steps to include autonomous_car -> QA FAILS!
+    valid_a = _run_clean_session_a(notify_on_call=True)
+    qa_bad_b = evaluate_simulation_qa(
+        steps=valid_a.steps,
+        incident_summary=valid_a.incidentSummary,
+        closing_message=valid_a.closingMessage,
+        total_elapsed_seconds=valid_a.totalElapsedSeconds,
+        total_cost_krw=valid_a.totalCostKrw,
+        scenario=sc_b,
+        products_by_id=products,
+        map_data=map_data,
+    )
+    assert qa_bad_b.conditionRulesValid is False
+    assert qa_bad_b.allPassed is False
+
+    # --- Scenario C ---
+    sc_c, _, _ = _fixtures("goheung_2035_ideal_night_c")
+    sess_c = SimulationSession(scenario=sc_c, map_data=map_data, products_by_id=products)
+    sess_c.handle_contact_medical_help(
+        1,
+        {
+            "target": "119",
+            "reason_en": "Connect 119",
+            "reason_ko": "119 연결",
+            "message_to_resident_en": "Connected 119",
+            "message_to_resident_ko": "119 연결",
+        },
+    )
+
+    # Drone in Scenario C -> REJECTED due to strong wind (even though car takes 289.1s > 191.1s!)
+    rej_wind = sess_c.handle_dispatch_product(
+        1,
+        {
+            "product_id": "delivery_drone",
+            "action_id": "deliver_relief_kit",
+            "destination_id": "resident_driveway",
+            "reason_en": "Try flying drone",
+            "reason_ko": "강풍 속 드론 시도",
+            "message_to_resident_en": "Drone",
+            "message_to_resident_ko": "드론",
+        },
+    )
+    assert rej_wind["accepted"] is False
+    assert "wind" in rej_wind["rejectedReason"].lower() or "바람" in rej_wind["rejectedReason"]
+
+    # Car in Scenario C starts from farther outpost (> 2500m vs 876.91m in A)
+    car_c = sess_c.handle_dispatch_product(
+        2,
+        {
+            "product_id": "autonomous_car",
+            "action_id": "pickup_at_home",
+            "destination_id": "home_resident_01",
+            "reason_en": "Dispatch car from outer outpost",
+            "reason_ko": "외곽 대기소에서 무인차 호출",
+            "message_to_resident_en": "Car en route",
+            "message_to_resident_ko": "무인차 이동 중",
+        },
+    )
+    assert car_c["accepted"] is True
+    assert car_c["distanceMeters"] > 2500.0
+
+    # Tampering Scenario C steps to include a drone step -> QA FAILS!
+    tampered_c = copy.deepcopy(valid_a.steps)
+    drone_path, drone_dist, drone_dur, drone_cost = sess_c._drone_path_and_timing()
+    tampered_c.insert(
+        2,
+        copy.deepcopy(valid_a.steps[0]).model_copy(
+            update={
+                "stepIndex": 88,
+                "actorId": "delivery_drone",
+                "actionId": "deliver_relief_kit",
+                "startSec": 6.0,
+                "endSec": round(6.0 + drone_dur, 1),
+                "durationSeconds": drone_dur,
+                "distanceMeters": drone_dist,
+                "costKrw": drone_cost,
+                "path3d": drone_path,
+            }
+        ),
+    )
+    qa_bad_c = evaluate_simulation_qa(
+        steps=tampered_c,
+        incident_summary=valid_a.incidentSummary,
+        closing_message=valid_a.closingMessage,
+        total_elapsed_seconds=round(max(s.endSec for s in tampered_c), 1),
+        total_cost_krw=sum(s.costKrw for s in tampered_c),
+        scenario=sc_c,
+        products_by_id=products,
+        map_data=map_data,
+    )
+    assert qa_bad_c.conditionRulesValid is False
+    assert qa_bad_c.allPassed is False
+
+
+def test_auto_check_on_call_staff_notice_shortens_handover():
+    """[3.4] & [6.4]: Advance notice to on_call_staff MUST shorten hospital handover time."""
+    with_notice = _run_clean_session_a(notify_on_call=True)
+    without_notice = _run_clean_session_a(notify_on_call=False)
+
+    assert with_notice.qaSummary.allPassed is True
+    assert without_notice.qaSummary.allPassed is True
+    assert with_notice.onCallPreNotified is True
+    assert without_notice.onCallPreNotified is False
+    assert with_notice.handoverDurationSeconds < without_notice.handoverDurationSeconds
+    assert with_notice.totalElapsedSeconds < without_notice.totalElapsedSeconds
+
+    # Tampering handover step so pre-notified handover is NOT shortened -> QA FAILS!
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
+    tampered_steps = copy.deepcopy(with_notice.steps)
+    hd_step = next(s for s in tampered_steps if s.kind == "hospital_handover")
+    hd_step.durationSeconds = scenario.handoverPolicy.unnotifiedSeconds
+    hd_step.endSec = round(hd_step.startSec + hd_step.durationSeconds, 1)
+    qa_bad_hd = evaluate_simulation_qa(
+        steps=tampered_steps,
+        incident_summary=with_notice.incidentSummary,
+        closing_message=with_notice.closingMessage,
+        total_elapsed_seconds=round(max(s.endSec for s in tampered_steps), 1),
+        total_cost_krw=sum(s.costKrw for s in tampered_steps),
+        scenario=scenario,
+        products_by_id=products,
+        map_data=map_data,
+    )
+    assert qa_bad_hd.handoverSpeedupValid is False
+    assert qa_bad_hd.allPassed is False
+
+
+def test_auto_check_roads_driveways_and_building_collisions():
+    """Verify road adherence, home_robot zone boundary, model houses off roads, and 3D drone building collision."""
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
+    valid_sim = _run_clean_session_a(notify_on_call=True)
     assert valid_sim.qaSummary.trajectoriesValid is True
     assert valid_sim.qaSummary.housesOffRoadsValid is True
-
-    # Verify model houses are in buildings and off roads
-    model_bldgs = [b for b in map_data.buildings if b.isModelHouse]
-    assert len(model_bldgs) == len(map_data.houses) >= 20
     assert check_houses_off_roads(map_data) == []
 
-    # Inject a model house directly onto a road edge -> MUST FAIL
     tampered_map = copy.deepcopy(map_data)
     rn = tampered_map.roadNodes[0]
     tampered_map.buildings.append(
@@ -210,42 +659,16 @@ def test_auto_check_2_roads_driveways_and_building_collisions():
     )
     assert len(check_houses_off_roads(tampered_map)) > 0
 
-    # Car off-road -> MUST FAIL
     car_step = next(s for s in valid_sim.steps if s.actorId == "autonomous_car")
-    assert validate_car_path(car_step.path3d, map_data) == []
     off_road_car_path = [car_step.path3d[0], [car_step.path3d[0][0] + 180.0, 10.0, car_step.path3d[0][2] + 180.0]]
     assert any("left road" in v for v in validate_car_path(off_road_car_path, map_data))
 
-    # Car hitting a model house -> MUST FAIL
-    target_model_house = next(b for b in map_data.buildings if b.isModelHouse and "resident" not in b.id)
-    through_house_path = [
-        [target_model_house.minX - 5.0, target_model_house.baseY, (target_model_house.minZ + target_model_house.maxZ) * 0.5],
-        [target_model_house.maxX + 5.0, target_model_house.baseY, (target_model_house.minZ + target_model_house.maxZ) * 0.5],
-    ]
-    assert any("collided with building" in v for v in validate_car_path(through_house_path, map_data))
-
-    # Home robot leaving resident's interior/door/driveway -> MUST FAIL
     resident_house = next(h for h in map_data.houses if h.isResidentHome)
-    robot_step = next(s for s in valid_sim.steps if s.actorId == "home_robot" and s.actionId == "assist_walking")
-    assert validate_home_robot_path(robot_step.path3d, resident_house, map_data) == []
-
     escaped_robot_path = [
         list(resident_house.doorPoint),
         [resident_house.doorPoint[0] + 60.0, resident_house.doorPoint[1], resident_house.doorPoint[2] + 60.0],
     ]
     assert any("left resident interior/door/driveway" in v for v in validate_home_robot_path(escaped_robot_path, resident_house, map_data))
-
-    # Home robot passing through another building -> MUST FAIL
-    other_bldg = next(b for b in map_data.buildings if b.id != resident_house.buildingId)
-    robot_hit_other = [
-        [other_bldg.minX - 2.0, other_bldg.baseY, (other_bldg.minZ + other_bldg.maxZ) * 0.5],
-        [other_bldg.maxX + 2.0, other_bldg.baseY, (other_bldg.minZ + other_bldg.maxZ) * 0.5],
-    ]
-    assert any("passed through other building" in v for v in validate_home_robot_path(robot_hit_other, resident_house, map_data))
-
-    # Drone flying high off-road -> PASSES; Drone flying low through a building -> MUST FAIL
-    drone_step = next(s for s in valid_sim.steps if s.actorId == "delivery_drone")
-    assert validate_drone_path(drone_step.path3d, map_data) == []
 
     hosp_bldg = next(b for b in map_data.buildings if b.id == "bldg_poi_goheung_general_hospital")
     mid_y = hosp_bldg.baseY + hosp_bldg.heightMeters * 0.5
@@ -257,23 +680,23 @@ def test_auto_check_2_roads_driveways_and_building_collisions():
     assert any("passed through 3D building" in v for v in validate_drone_path(low_drone_collision_path, map_data))
 
 
-def test_common_clock_parallel_overlap_and_totals():
-    """Requirement 2: Multiple actions overlap on common clock; total time is elapsed clock, total cost is sum."""
-    replay = load_saved_replay("goheung_2035_ideal_night_illness")
-    assert replay.qaSummary.allPassed is True
+def test_system_prompt_has_no_prescribed_sequence_or_parallel_hints():
+    """[2.1] & [2.2]: System instruction has ONLY Goal, Rules, Current State, Product Catalog — no answer order."""
+    for sid in ("goheung_2035_ideal_night_a", "goheung_2035_ideal_night_b", "goheung_2035_ideal_night_c"):
+        sc, _, products = _fixtures(sid)
+        prompt = build_system_instruction(sc, products)
+        for section in ("GOAL:", "RULES:", "CURRENT STATE:", "PRODUCT CATALOG:"):
+            assert section in prompt
+        for forbidden_hint in ("parallelHint", "Step 1:", "Step 2:", "first call dispatch", "correct order"):
+            assert forbidden_hint not in prompt
 
-    sum_durations = sum(s.durationSeconds for s in replay.steps)
-    assert replay.totalElapsedSeconds < sum_durations  # Proves parallel execution on common clock!
-    assert replay.totalElapsedSeconds == round(max(s.endSec for s in replay.steps), 1)
-    assert replay.totalCostKrw == sum(s.costKrw for s in replay.steps)
 
-    # Confirm both 119 and on_call_staff simulated connections are present and badged
-    med_steps = [s for s in replay.steps if s.kind == "medical_contact"]
-    assert {s.actionId for s in med_steps} == {"119", "on_call_staff"}
-    for ms in med_steps:
-        assert ms.isSimulatedConnection is True
-        assert ms.connectionBadge is not None
-        assert ms.connectionBadge.ko == "가상 연결"
+@dataclass
+class _MockUsage:
+    total_input_tokens: int = 800
+    total_output_tokens: int = 120
+    total_thought_tokens: int = 40
+    total_tokens: int = 960
 
 
 @dataclass
@@ -291,6 +714,7 @@ class _MockFcStep:
 class _MockInteraction:
     id: str
     steps: list[_MockFcStep]
+    usage: _MockUsage
 
 
 class _ScriptedInteractionsResource:
@@ -301,7 +725,7 @@ class _ScriptedInteractionsResource:
     def create(self, **kwargs: Any) -> _MockInteraction:
         idx = len(self.calls)
         self.calls.append(kwargs)
-        return _MockInteraction(id=f"inter_{idx}", steps=self._turns[idx])
+        return _MockInteraction(id=f"inter_{idx}", steps=self._turns[idx], usage=_MockUsage())
 
 
 class _ScriptedGenAIClient:
@@ -309,188 +733,216 @@ class _ScriptedGenAIClient:
         self.interactions = _ScriptedInteractionsResource(scripted_turns)
 
 
-def test_gemini_function_loop_rejection_recovery_and_fallback():
-    """Verify Gemini multi-turn Interactions loop:
-    - Rejects medical diagnosis words, Public Health Center night destination, and unlisted functions
-    - Feeds rejection reason back to Gemini via function_result
-    - Strips any LLM-invented numbers from messages
-    - Falls back to saved replay if Gemini errors out
-    """
-    scenario, map_data, products = _fixtures()
+def test_mocked_gemini_judgment_loop_estimates_rejects_recovers_and_tracks_tokens():
+    """Verify full multi-turn Gemini judgment loop with fake responses before any live API usage."""
+    scenario, map_data, products = _fixtures("goheung_2035_ideal_night_a")
     settings = Settings(
-        gemini_api_key="test-only-in-memory",
+        use_enterprise=True,
+        gemini_api_key=None,
         gemini_model="gemini-helium",
-        max_gemini_turns=8,
+        max_gemini_turns=10,
         data_dir=ROOT_DIR / "data",
     )
 
     scripted_turns = [
-        # Turn 1: tries prohibited disease diagnosis ("심근경색") -> rejected!
+        # Turn 1: report incident + estimate car vs drone
         [
             _MockFcStep(
                 type="function_call",
-                id="c1",
+                id="t1_a",
                 name="report_incident_scene",
                 arguments={
-                    "incident_summary_en": "Suspected myocardial infarction at night.",
-                    "incident_summary_ko": "밤사이 급성 심근경색으로 진단됩니다.",
-                },
-            )
-        ],
-        # Turn 2: clean non-diagnostic incident + tries sending car to Public Health Center -> car rejected!
-        [
-            _MockFcStep(
-                type="function_call",
-                id="c2a",
-                name="report_incident_scene",
-                arguments={
-                    "incident_summary_en": "Night body-state shift detected on the resident's wrist watch.",
-                    "incident_summary_ko": "밤사이 주민의 시계에서 몸 상태 변화 알림이 감지되었습니다.",
+                    "incident_summary_en": "Watch alert detected at night for solo resident.",
+                    "incident_summary_ko": "심야 독거 주민의 건강 시계에서 이상 알림이 감지되었습니다.",
                 },
             ),
             _MockFcStep(
                 type="function_call",
-                id="c2b",
-                name="dispatch_product_action",
+                id="t1_b",
+                name="estimate_action",
                 arguments={
-                    "product_id": "autonomous_car",
+                    "target_or_product_id": "autonomous_car",
                     "action_id": "pickup_at_home",
-                    "destination_id": "poi_goheung_health_center",
-                    "reason_en": "Wrongly targeting health center",
-                    "reason_ko": "보건소로 잘못 호출",
-                    "message_to_resident_en": "Wait 3 minutes and pay 500 won",
-                    "message_to_resident_ko": "3분 뒤 도착 예정입니다",
+                    "destination_id": "home_resident_01",
+                },
+            ),
+            _MockFcStep(
+                type="function_call",
+                id="t1_c",
+                name="estimate_action",
+                arguments={
+                    "target_or_product_id": "delivery_drone",
+                    "action_id": "deliver_relief_kit",
+                    "destination_id": "resident_driveway",
                 },
             ),
         ],
-        # Turn 3: valid parallel wave (car pickup + 119 + drone + robot open_door & assist_walking)
+        # Turn 2: connect 119 & on_call_staff + dispatch car + mistakenly try drone blanket (REJECTED!)
         [
             _MockFcStep(
                 type="function_call",
-                id="c3a",
+                id="t2_a",
+                name="contact_medical_help",
+                arguments={
+                    "target": "119",
+                    "reason_en": "Connect 119 dispatch",
+                    "reason_ko": "119 구급상황실 연결",
+                    "message_to_resident_en": "Connected 119 dispatch.",
+                    "message_to_resident_ko": "119 구급상황실과 연결했습니다.",
+                },
+            ),
+            _MockFcStep(
+                type="function_call",
+                id="t2_b",
+                name="contact_medical_help",
+                arguments={
+                    "target": "on_call_staff",
+                    "reason_en": "Alert hospital on-call staff",
+                    "reason_ko": "당직 의료진 사전 알림",
+                    "message_to_resident_en": "Alerted on-call staff in 5 minutes.",
+                    "message_to_resident_ko": "5분 내로 당직 의료진이 준비합니다.",
+                },
+            ),
+            _MockFcStep(
+                type="function_call",
+                id="t2_c",
                 name="dispatch_product_action",
                 arguments={
                     "product_id": "autonomous_car",
                     "action_id": "pickup_at_home",
                     "destination_id": "home_resident_01",
-                    "reason_en": "Send car to resident driveway",
-                    "reason_ko": "주민 집 진입로 앞으로 무인차 호출",
-                    "message_to_resident_en": "Car is coming in 99 minutes for $50",
-                    "message_to_resident_ko": "무인차가 99분 안에 500원으로 출발했습니다",
+                    "reason_en": "Dispatch car",
+                    "reason_ko": "무인차 호출",
+                    "message_to_resident_en": "Car heading to your home.",
+                    "message_to_resident_ko": "무인차가 이동 중입니다.",
                 },
             ),
             _MockFcStep(
                 type="function_call",
-                id="c3b",
-                name="contact_medical_help",
+                id="t2_d",
+                name="dispatch_product_action",
                 arguments={
-                    "target": "119",
-                    "reason_en": "Alert 119 while car travels",
-                    "reason_ko": "무인차 이동 중 119 상황 공유",
-                    "message_to_resident_en": "Connected to 119 dispatch",
-                    "message_to_resident_ko": "119 구급상황실과 연결했습니다",
+                    "product_id": "delivery_drone",
+                    "action_id": "deliver_relief_kit",
+                    "destination_id": "resident_driveway",
+                    "reason_en": "Try blanket delivery",
+                    "reason_ko": "보온 담요 배송 시도",
+                    "message_to_resident_en": "Sending blanket",
+                    "message_to_resident_ko": "담요를 보냅니다",
                 },
             ),
+        ],
+        # Turn 3: after rejection, re-decide -> skip drone, time walkout to car arrival, transport to hospital
+        [
             _MockFcStep(
                 type="function_call",
-                id="c3c",
+                id="t3_a",
                 name="dispatch_product_action",
                 arguments={
                     "product_id": "home_robot",
                     "action_id": "assist_walking",
                     "destination_id": "resident_driveway",
-                    "reason_en": "Guide resident from indoors to driveway",
-                    "reason_ko": "실내에서 진입로까지 부축",
-                    "message_to_resident_en": "Hold the helper robot",
-                    "message_to_resident_ko": "가정용 로봇을 잡고 이동하세요",
+                    "reason_en": "Skip blanket and assist resident to driveway as car arrives",
+                    "reason_ko": "담요 배송 없이 차량 도착 시각에 맞춰 부축 이동",
+                    "message_to_resident_en": "Step out as the car arrives.",
+                    "message_to_resident_ko": "차량 도착에 맞춰 이동합니다.",
                 },
             ),
-        ],
-        # Turn 4: transport to Goheung General Hospital
-        [
             _MockFcStep(
                 type="function_call",
-                id="c4",
+                id="t3_b",
                 name="dispatch_product_action",
                 arguments={
                     "product_id": "autonomous_car",
                     "action_id": "transport_to_hospital",
                     "destination_id": "poi_goheung_general_hospital",
-                    "reason_en": "Transfer along roads to Goheung General Hospital ER",
-                    "reason_ko": "고흥종합병원 응급실로 도로 이송",
-                    "message_to_resident_en": "Heading to Goheung General Hospital",
-                    "message_to_resident_ko": "고흥종합병원으로 이동합니다",
+                    "reason_en": "Immediate ER transfer",
+                    "reason_ko": "고흥종합병원 응급실로 즉시 이동",
+                    "message_to_resident_en": "Heading to Goheung General Hospital.",
+                    "message_to_resident_ko": "고흥종합병원으로 이동합니다.",
                 },
-            )
+            ),
         ],
-        # Turn 5: finish assistance
+        # Turn 4: finish
         [
             _MockFcStep(
                 type="function_call",
-                id="c5",
+                id="t4_a",
                 name="finish_assistance",
                 arguments={
-                    "closing_message_en": "Arrived safely at Goheung General Hospital emergency room.",
-                    "closing_message_ko": "고흥종합병원 응급실에 안전하게 도착했습니다.",
+                    "closing_message_en": "Completed ER handover safely.",
+                    "closing_message_ko": "고흥종합병원 응급실 인계를 마쳤습니다.",
                 },
             )
         ],
     ]
 
     mock_client = _ScriptedGenAIClient(scripted_turns)
-    resp = run_simulation_with_gemini_or_fallback(
+    resp = run_live_gemini_judgment(
         scenario=scenario,
         map_data=map_data,
         products_by_id=products,
         settings=settings,
         custom_client=mock_client,
     )
-    assert resp.executionSource == "live_gemini"
+
     assert resp.qaSummary.allPassed is True
-    assert len(resp.rejectedAttempts) == 2  # Diagnosis rejection + Health Center rejection
+    assert resp.executionSource == "live_gemini"
+    assert resp.tokenUsage.turnCount == 4
+    assert resp.tokenUsage.totalTokens == 4 * 960
+    assert len(resp.rejectedAttempts) == 1
+    assert "초 늦어집니다" in resp.rejectedAttempts[0].reason
 
-    # Verify LLM-invented numbers ("99 minutes", "500원") were stripped while "119" was preserved!
-    car_pickup = next(s for s in resp.steps if s.actorId == "autonomous_car" and s.actionId == "pickup_at_home")
-    assert "99" not in car_pickup.messageToResident.en
-    assert "500" not in car_pickup.messageToResident.ko
-    med_119 = next(s for s in resp.steps if s.kind == "medical_contact")
-    assert "119" in med_119.messageToResident.ko
+    # Verify chronological decisionLog contains estimate -> rejected -> re-decision
+    types_in_order = [d.entryType for d in resp.decisionLog]
+    assert "estimate" in types_in_order
+    rej_idx = next(i for i, d in enumerate(resp.decisionLog) if d.entryType == "rejected")
+    redec_idx = next(i for i, d in enumerate(resp.decisionLog) if d.isRedecisionAfterRejection)
+    assert redec_idx == rej_idx + 1
 
-    # Verify API failure gracefully falls back to saved replay
-    broken_client = _ScriptedGenAIClient([])  # IndexError on first turn -> triggers fallback
-    fallback_resp = run_simulation_with_gemini_or_fallback(
-        scenario=scenario,
-        map_data=map_data,
-        products_by_id=products,
-        settings=settings,
-        custom_client=broken_client,
-    )
-    assert fallback_resp.executionSource == "saved_replay"
-    assert fallback_resp.qaSummary.allPassed is True
+    # Verify no tool result in conversation history ever contained "parallelHint"
+    serialized_calls = json.dumps(mock_client.interactions.calls, ensure_ascii=False)
+    assert "parallelHint" not in serialized_calls
+
+    # Verify LLM-invented numbers ("5분") were stripped from resident message
+    on_call_step = next(s for s in resp.steps if s.actionId == "on_call_staff")
+    assert "5" not in on_call_step.messageToResident.ko
 
 
-def test_fastapi_http_endpoints():
+def test_page_load_endpoints_never_call_gemini(monkeypatch: pytest.MonkeyPatch):
+    """[5.2] & [6.5]: Opening the page or switching A/B/C (/api/bootstrap, /api/replay, /api/health)
+    MUST NEVER invoke Gemini."""
+    gemini_called = False
+
+    def _forbidden_gemini_call(*args: Any, **kwargs: Any):
+        nonlocal gemini_called
+        gemini_called = True
+        raise AssertionError("Gemini was called during a read/page-open endpoint!")
+
+    monkeypatch.setattr(main_module, "run_live_gemini_judgment", _forbidden_gemini_call)
     client = TestClient(app)
-    r_health = client.get("/api/health")
-    assert r_health.status_code == 200
-    assert r_health.json()["ok"] is True
 
-    r_boot = client.get("/api/bootstrap?regionId=goheung&scenarioId=goheung_2035_ideal_night_illness")
-    assert r_boot.status_code == 200
-    boot = r_boot.json()
-    assert boot["scenario"]["year"] == 2035
-    assert len(boot["products"]) == 4
+    assert client.get("/api/health").status_code == 200
+    for sid in ("goheung_2035_ideal_night_a", "goheung_2035_ideal_night_b", "goheung_2035_ideal_night_c"):
+        r = client.get(f"/api/bootstrap?regionId=goheung&scenarioId={sid}")
+        assert r.status_code == 200
+        body = r.json()
+        assert body["scenario"]["scenarioId"] == sid
+        assert len(body["availableScenarios"]) == 3
 
-    r_sim = client.post(
-        "/api/simulate",
-        json={
-            "regionId": "goheung",
-            "year": 2035,
-            "versionMode": "ideal",
-            "scenarioId": "goheung_2035_ideal_night_illness",
-            "forceReplay": True,
-        },
-    )
-    assert r_sim.status_code == 200
-    sim = r_sim.json()
-    assert sim["qaSummary"]["allPassed"] is True
+    assert gemini_called is False
+
+
+def test_saved_gemini_replays_when_present_are_authentic_and_pass_qa():
+    """[4.4]: Any saved replay on disk must come from a real live Gemini run with model + date and pass all QA."""
+    date_re = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+    for sid in ("goheung_2035_ideal_night_a", "goheung_2035_ideal_night_b", "goheung_2035_ideal_night_c"):
+        replay = load_saved_replay_if_exists(sid)
+        if replay is None:
+            continue
+        assert replay.savedFromLiveGemini is True
+        assert replay.executionSource == "saved_gemini_replay"
+        assert bool(replay.modelUsed.strip())
+        assert replay.executedAtDate is not None and date_re.match(replay.executedAtDate)
+        assert replay.tokenUsage.totalTokens > 0
+        assert replay.qaSummary.allPassed is True

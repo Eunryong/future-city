@@ -52,7 +52,15 @@ DIAGNOSIS_PATTERNS = [
 
 
 def contains_medical_diagnosis(text: str) -> bool:
-    cleaned = text.replace("진단하지 않", "").replace("진단 없이", "").replace("병명 진단 없", "")
+    cleaned = (
+        text.replace("진단하지 않", "")
+        .replace("진단 없이", "")
+        .replace("병명 진단 없", "")
+        .replace("병명 언급 없", "")
+        .replace("병명을 단정하지", "")
+        .replace("병명을 특정하지", "")
+        .replace("병명이나 진단 없", "")
+    )
     cleaned = re.sub(r"\bwithout\s+diagnos\w+\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bno\s+diagnos\w+\b", "", cleaned, flags=re.I)
     cleaned = re.sub(r"\bnon-diagnostic\b", "", cleaned, flags=re.I)

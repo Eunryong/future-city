@@ -25,6 +25,7 @@ def build_gemini_tools(
     estimator_actions = sorted(set(all_action_ids) | set(medical_targets))
     destination_options = [
         scenario.resident.houseId,
+        "resident_interior",
         "resident_door",
         "resident_driveway",
         scenario.hubs.nightHospitalPoiId,
