@@ -334,6 +334,11 @@ export interface components {
             };
             availability: components["schemas"]["ProductAvailability"];
         };
+        /** ProductCatalog */
+        ProductCatalog: {
+            catalogVersion: string;
+            products: components["schemas"]["ProductSpec"][];
+        };
         /** QaVerificationSummary */
         QaVerificationSummary: {
             /** Allpassed */
@@ -747,3 +752,55 @@ export interface operations {
         };
     };
 }
+
+export type EpistemicBasis = 'fact' | 'plan' | 'assumption';
+export type VersionMode = components['schemas']['ScenarioConfig']['versionMode'];
+export type StepKind = components['schemas']['SimulationStep']['kind'];
+
+export type LocalizedText = components['schemas']['LocalizedText'];
+export type SourceLink = components['schemas']['SourceLink'];
+export type MapSourceItem = components['schemas']['MapSourceItem'];
+export type HouseModelSourceInfo = components['schemas']['HouseModelSourceInfo'];
+export type MapSources = components['schemas']['MapSources'];
+export type PrivacyAndSecurityFlags = components['schemas']['PrivacyAndSecurityFlags'];
+export type MapBounds = components['schemas']['MapBounds'];
+export type RoadNode = components['schemas']['RoadNode'];
+export type RoadEdge = components['schemas']['RoadEdge'];
+export type Waterway = components['schemas']['Waterway'];
+
+export type NightEmergencyInfo = components['schemas']['NightEmergencyInfo'];
+export type PoiItem = components['schemas']['PoiItem'];
+export type HouseItem = components['schemas']['HouseItem'];
+export type BuildingBox = components['schemas']['BuildingBox'];
+export type RegionMapData = components['schemas']['RegionMapData'];
+export type TerrainSourceInfo = components['schemas']['TerrainSourceInfo'];
+export type TerrainData = components['schemas']['TerrainData'];
+export type ProductCapability = components['schemas']['ProductCapability'];
+export type ProductLimitation = components['schemas']['ProductLimitation'];
+export type SpeedSpec = components['schemas']['SpeedSpec'];
+export type CostModeSpec = components['schemas']['CostModeSpec'];
+export type ProductAvailability = components['schemas']['ProductAvailability'];
+export type ProductSpec = components['schemas']['ProductSpec'];
+
+export interface ProductCatalog {
+  catalogVersion: string;
+  products: ProductSpec[];
+}
+
+export type OsmFacilityRow = components['schemas']['OsmFacilityRow'];
+export type StartedInitiative = components['schemas']['StartedInitiative'];
+export type MonthlyLivingCostItem = components['schemas']['MonthlyLivingCostItem'];
+export type RegionMeta = components['schemas']['RegionMeta'];
+export type PredictionReasons = components['schemas']['PredictionReasons'];
+export type ResidentProfile = components['schemas']['ResidentProfile'];
+export type ScenarioHubs = components['schemas']['ScenarioHubs'];
+export type MedicalContactSpec = components['schemas']['MedicalContactSpec'];
+export type ScenarioConfig = components['schemas']['ScenarioConfig'];
+export type BootstrapResponse = components['schemas']['BootstrapResponse'];
+
+export type SimulateRequest = components['schemas']['SimulateRequest'];
+export type RejectedAttempt = components['schemas']['RejectedAttempt'];
+export type SimulationStep = components['schemas']['SimulationStep'];
+export type QaVerificationSummary = components['schemas']['QaVerificationSummary'];
+export type SimulationResponse = components['schemas']['SimulationResponse'];
+export type HealthResponse = components['schemas']['HealthResponse'];
