@@ -1,0 +1,1775 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Future Rural Korea Simulator API",
+    "description": "Server-authoritative pathfinding, common-clock scheduling, cost/time calculation, collision verification, and Gemini Interactions API Village AI loop.",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/api/health": {
+      "get": {
+        "summary": "Get Health",
+        "operationId": "get_health_api_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/bootstrap": {
+      "get": {
+        "summary": "Get Bootstrap",
+        "operationId": "get_bootstrap_api_bootstrap_get",
+        "parameters": [
+          {
+            "name": "regionId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "goheung",
+              "title": "Regionid"
+            }
+          },
+          {
+            "name": "scenarioId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "goheung_2035_ideal_night_illness",
+              "title": "Scenarioid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BootstrapResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/simulate": {
+      "post": {
+        "summary": "Post Simulate",
+        "operationId": "post_simulate_api_simulate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SimulateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SimulationResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "BootstrapResponse": {
+        "properties": {
+          "region": {
+            "$ref": "#/components/schemas/RegionMeta"
+          },
+          "scenario": {
+            "$ref": "#/components/schemas/ScenarioConfig"
+          },
+          "products": {
+            "items": {
+              "$ref": "#/components/schemas/ProductSpec"
+            },
+            "type": "array",
+            "title": "Products"
+          },
+          "map": {
+            "$ref": "#/components/schemas/RegionMapData"
+          },
+          "terrain": {
+            "$ref": "#/components/schemas/TerrainData"
+          }
+        },
+        "type": "object",
+        "required": [
+          "region",
+          "scenario",
+          "products",
+          "map",
+          "terrain"
+        ],
+        "title": "BootstrapResponse"
+      },
+      "BuildingBox": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "osm_facility",
+              "osm_building",
+              "model_house"
+            ],
+            "title": "Kind"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "isModelHouse": {
+            "type": "boolean",
+            "title": "Ismodelhouse"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalizedText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "minX": {
+            "type": "number",
+            "title": "Minx"
+          },
+          "maxX": {
+            "type": "number",
+            "title": "Maxx"
+          },
+          "minZ": {
+            "type": "number",
+            "title": "Minz"
+          },
+          "maxZ": {
+            "type": "number",
+            "title": "Maxz"
+          },
+          "baseY": {
+            "type": "number",
+            "title": "Basey"
+          },
+          "heightMeters": {
+            "type": "number",
+            "title": "Heightmeters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "category",
+          "isModelHouse",
+          "minX",
+          "maxX",
+          "minZ",
+          "maxZ",
+          "baseY",
+          "heightMeters"
+        ],
+        "title": "BuildingBox"
+      },
+      "CostModeSpec": {
+        "properties": {
+          "perUseKrw": {
+            "type": "integer",
+            "title": "Perusekrw"
+          },
+          "perKmKrw": {
+            "type": "integer",
+            "title": "Perkmkrw"
+          },
+          "monthlyReferenceNote": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Basis"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "perUseKrw",
+          "perKmKrw",
+          "monthlyReferenceNote",
+          "basis"
+        ],
+        "title": "CostModeSpec"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "geminiKeyConfigured": {
+            "type": "boolean",
+            "title": "Geminikeyconfigured"
+          },
+          "configuredModel": {
+            "type": "string",
+            "title": "Configuredmodel"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "geminiKeyConfigured",
+          "configuredModel"
+        ],
+        "title": "HealthResponse"
+      },
+      "HouseItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "buildingId": {
+            "type": "string",
+            "title": "Buildingid"
+          },
+          "isModel": {
+            "type": "boolean",
+            "title": "Ismodel"
+          },
+          "isResidentHome": {
+            "type": "boolean",
+            "title": "Isresidenthome"
+          },
+          "modelBadge": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "name": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "roadNodeId": {
+            "type": "string",
+            "title": "Roadnodeid"
+          },
+          "interiorPoint": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Interiorpoint"
+          },
+          "doorPoint": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Doorpoint"
+          },
+          "drivewayPolyline": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Drivewaypolyline"
+          },
+          "drivewayWidthMeters": {
+            "type": "number",
+            "title": "Drivewaywidthmeters"
+          },
+          "drivewayLengthMeters": {
+            "type": "number",
+            "title": "Drivewaylengthmeters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "buildingId",
+          "isModel",
+          "isResidentHome",
+          "modelBadge",
+          "name",
+          "roadNodeId",
+          "interiorPoint",
+          "doorPoint",
+          "drivewayPolyline",
+          "drivewayWidthMeters",
+          "drivewayLengthMeters"
+        ],
+        "title": "HouseItem"
+      },
+      "HouseModelSourceInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "badge": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "note": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "badge",
+          "note"
+        ],
+        "title": "HouseModelSourceInfo"
+      },
+      "LocalizedText": {
+        "properties": {
+          "en": {
+            "type": "string",
+            "title": "En"
+          },
+          "ko": {
+            "type": "string",
+            "title": "Ko"
+          }
+        },
+        "type": "object",
+        "required": [
+          "en",
+          "ko"
+        ],
+        "title": "LocalizedText"
+      },
+      "MapBounds": {
+        "properties": {
+          "minX": {
+            "type": "number",
+            "title": "Minx"
+          },
+          "maxX": {
+            "type": "number",
+            "title": "Maxx"
+          },
+          "minZ": {
+            "type": "number",
+            "title": "Minz"
+          },
+          "maxZ": {
+            "type": "number",
+            "title": "Maxz"
+          }
+        },
+        "type": "object",
+        "required": [
+          "minX",
+          "maxX",
+          "minZ",
+          "maxZ"
+        ],
+        "title": "MapBounds"
+      },
+      "MapSourceItem": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "attribution": {
+            "type": "string",
+            "title": "Attribution"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "attribution",
+          "url"
+        ],
+        "title": "MapSourceItem"
+      },
+      "MapSources": {
+        "properties": {
+          "roadsAndPois": {
+            "$ref": "#/components/schemas/MapSourceItem"
+          },
+          "terrain": {
+            "$ref": "#/components/schemas/MapSourceItem"
+          },
+          "houses": {
+            "$ref": "#/components/schemas/HouseModelSourceInfo"
+          }
+        },
+        "type": "object",
+        "required": [
+          "roadsAndPois",
+          "terrain",
+          "houses"
+        ],
+        "title": "MapSources"
+      },
+      "MedicalContactSpec": {
+        "properties": {
+          "targetId": {
+            "type": "string",
+            "enum": [
+              "119",
+              "on_call_staff"
+            ],
+            "title": "Targetid"
+          },
+          "label": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "badge": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "durationSeconds": {
+            "type": "number",
+            "title": "Durationseconds"
+          },
+          "costKrw": {
+            "type": "integer",
+            "title": "Costkrw"
+          }
+        },
+        "type": "object",
+        "required": [
+          "targetId",
+          "label",
+          "badge",
+          "durationSeconds",
+          "costKrw"
+        ],
+        "title": "MedicalContactSpec"
+      },
+      "MonthlyLivingCostItem": {
+        "properties": {
+          "amountKrw": {
+            "type": "integer",
+            "title": "Amountkrw"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Basis"
+          },
+          "note": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "amountKrw",
+          "basis",
+          "note"
+        ],
+        "title": "MonthlyLivingCostItem"
+      },
+      "NightEmergencyInfo": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Basis"
+          },
+          "note": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "sourceUrl": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sourceurl"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "basis",
+          "note"
+        ],
+        "title": "NightEmergencyInfo"
+      },
+      "OsmFacilityRow": {
+        "properties": {
+          "category": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "presentInOsm": {
+            "type": "boolean",
+            "title": "Presentinosm"
+          },
+          "summary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "category",
+          "presentInOsm",
+          "summary"
+        ],
+        "title": "OsmFacilityRow"
+      },
+      "PoiItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "buildingId": {
+            "type": "string",
+            "title": "Buildingid"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "name": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          },
+          "z": {
+            "type": "number",
+            "title": "Z"
+          },
+          "roadNodeId": {
+            "type": "string",
+            "title": "Roadnodeid"
+          },
+          "roadPoint": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Roadpoint"
+          },
+          "dronePadPoint": {
+            "items": {
+              "type": "number"
+            },
+            "type": "array",
+            "title": "Dronepadpoint"
+          },
+          "nightDestinationAllowed": {
+            "type": "boolean",
+            "title": "Nightdestinationallowed"
+          },
+          "nightEmergency": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NightEmergencyInfo"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "buildingId",
+          "category",
+          "name",
+          "x",
+          "y",
+          "z",
+          "roadNodeId",
+          "roadPoint",
+          "dronePadPoint",
+          "nightDestinationAllowed"
+        ],
+        "title": "PoiItem"
+      },
+      "PredictionReasons": {
+        "properties": {
+          "headline": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "points": {
+            "items": {
+              "$ref": "#/components/schemas/LocalizedText"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "headline",
+          "points"
+        ],
+        "title": "PredictionReasons"
+      },
+      "PrivacyAndSecurityFlags": {
+        "properties": {
+          "coordinatesHidden": {
+            "type": "boolean",
+            "title": "Coordinateshidden"
+          },
+          "contoursHidden": {
+            "type": "boolean",
+            "title": "Contourshidden"
+          },
+          "securityZonesCleared": {
+            "type": "boolean",
+            "title": "Securityzonescleared"
+          },
+          "personalNamesRemoved": {
+            "type": "boolean",
+            "title": "Personalnamesremoved"
+          },
+          "commercialMartBrandsExcluded": {
+            "type": "boolean",
+            "title": "Commercialmartbrandsexcluded"
+          }
+        },
+        "type": "object",
+        "required": [
+          "coordinatesHidden",
+          "contoursHidden",
+          "securityZonesCleared",
+          "personalNamesRemoved",
+          "commercialMartBrandsExcluded"
+        ],
+        "title": "PrivacyAndSecurityFlags"
+      },
+      "ProductAvailability": {
+        "properties": {
+          "availableFromYear": {
+            "type": "integer",
+            "title": "Availablefromyear"
+          },
+          "yearBasis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Yearbasis"
+          },
+          "yearNote": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "regionalBasis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Regionalbasis"
+          },
+          "regionalNote": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/SourceLink"
+            },
+            "type": "array",
+            "title": "Sources"
+          }
+        },
+        "type": "object",
+        "required": [
+          "availableFromYear",
+          "yearBasis",
+          "yearNote",
+          "regionalBasis",
+          "regionalNote",
+          "sources"
+        ],
+        "title": "ProductAvailability"
+      },
+      "ProductCapability": {
+        "properties": {
+          "actionId": {
+            "type": "string",
+            "title": "Actionid"
+          },
+          "label": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "actionId",
+          "label"
+        ],
+        "title": "ProductCapability"
+      },
+      "ProductLimitation": {
+        "properties": {
+          "code": {
+            "type": "string",
+            "title": "Code"
+          },
+          "label": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "code",
+          "label"
+        ],
+        "title": "ProductLimitation"
+      },
+      "ProductSpec": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "modelShape": {
+            "type": "string",
+            "enum": [
+              "wrist_ring",
+              "biped_capsule",
+              "quad_rotor",
+              "rounded_pod"
+            ],
+            "title": "Modelshape"
+          },
+          "canDo": {
+            "items": {
+              "$ref": "#/components/schemas/ProductCapability"
+            },
+            "type": "array",
+            "title": "Cando"
+          },
+          "cannotDo": {
+            "items": {
+              "$ref": "#/components/schemas/ProductLimitation"
+            },
+            "type": "array",
+            "title": "Cannotdo"
+          },
+          "movementDomain": {
+            "type": "string",
+            "enum": [
+              "stationary_wearable",
+              "resident_home_and_driveway_only",
+              "airspace_avoiding_buildings",
+              "road_network_only"
+            ],
+            "title": "Movementdomain"
+          },
+          "speedKmh": {
+            "$ref": "#/components/schemas/SpeedSpec"
+          },
+          "costPolicy": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/CostModeSpec"
+            },
+            "type": "object",
+            "title": "Costpolicy"
+          },
+          "availability": {
+            "$ref": "#/components/schemas/ProductAvailability"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "modelShape",
+          "canDo",
+          "cannotDo",
+          "movementDomain",
+          "speedKmh",
+          "costPolicy",
+          "availability"
+        ],
+        "title": "ProductSpec"
+      },
+      "QaVerificationSummary": {
+        "properties": {
+          "allPassed": {
+            "type": "boolean",
+            "title": "Allpassed"
+          },
+          "capabilitiesValid": {
+            "type": "boolean",
+            "title": "Capabilitiesvalid"
+          },
+          "trajectoriesValid": {
+            "type": "boolean",
+            "title": "Trajectoriesvalid"
+          },
+          "housesOffRoadsValid": {
+            "type": "boolean",
+            "title": "Housesoffroadsvalid"
+          },
+          "commonClockValid": {
+            "type": "boolean",
+            "title": "Commonclockvalid"
+          },
+          "noMedicalDiagnosisValid": {
+            "type": "boolean",
+            "title": "Nomedicaldiagnosisvalid"
+          },
+          "violations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Violations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "allPassed",
+          "capabilitiesValid",
+          "trajectoriesValid",
+          "housesOffRoadsValid",
+          "commonClockValid",
+          "noMedicalDiagnosisValid",
+          "violations"
+        ],
+        "title": "QaVerificationSummary"
+      },
+      "RegionMapData": {
+        "properties": {
+          "regionId": {
+            "type": "string",
+            "title": "Regionid"
+          },
+          "areaName": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "sources": {
+            "$ref": "#/components/schemas/MapSources"
+          },
+          "privacyAndSecurity": {
+            "$ref": "#/components/schemas/PrivacyAndSecurityFlags"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/MapBounds"
+          },
+          "roadNodes": {
+            "items": {
+              "$ref": "#/components/schemas/RoadNode"
+            },
+            "type": "array",
+            "title": "Roadnodes"
+          },
+          "roadEdges": {
+            "items": {
+              "$ref": "#/components/schemas/RoadEdge"
+            },
+            "type": "array",
+            "title": "Roadedges"
+          },
+          "waterways": {
+            "items": {
+              "$ref": "#/components/schemas/Waterway"
+            },
+            "type": "array",
+            "title": "Waterways"
+          },
+          "pois": {
+            "items": {
+              "$ref": "#/components/schemas/PoiItem"
+            },
+            "type": "array",
+            "title": "Pois"
+          },
+          "houses": {
+            "items": {
+              "$ref": "#/components/schemas/HouseItem"
+            },
+            "type": "array",
+            "title": "Houses"
+          },
+          "buildings": {
+            "items": {
+              "$ref": "#/components/schemas/BuildingBox"
+            },
+            "type": "array",
+            "title": "Buildings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regionId",
+          "areaName",
+          "sources",
+          "privacyAndSecurity",
+          "bounds",
+          "roadNodes",
+          "roadEdges",
+          "waterways",
+          "pois",
+          "houses",
+          "buildings"
+        ],
+        "title": "RegionMapData"
+      },
+      "RegionMeta": {
+        "properties": {
+          "regionId": {
+            "type": "string",
+            "title": "Regionid"
+          },
+          "name": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "geographyTag": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "alreadyStarted": {
+            "items": {
+              "$ref": "#/components/schemas/StartedInitiative"
+            },
+            "type": "array",
+            "title": "Alreadystarted"
+          },
+          "osmFacilityVerification": {
+            "items": {
+              "$ref": "#/components/schemas/OsmFacilityRow"
+            },
+            "type": "array",
+            "title": "Osmfacilityverification"
+          },
+          "monthlyLivingCostEstimateKrw": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/MonthlyLivingCostItem"
+              },
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Monthlylivingcostestimatekrw"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regionId",
+          "name",
+          "geographyTag",
+          "alreadyStarted",
+          "osmFacilityVerification",
+          "monthlyLivingCostEstimateKrw"
+        ],
+        "title": "RegionMeta"
+      },
+      "RejectedAttempt": {
+        "properties": {
+          "turn": {
+            "type": "integer",
+            "title": "Turn"
+          },
+          "toolName": {
+            "type": "string",
+            "title": "Toolname"
+          },
+          "rawArguments": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Rawarguments"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "turn",
+          "toolName",
+          "rawArguments",
+          "reason"
+        ],
+        "title": "RejectedAttempt"
+      },
+      "ResidentProfile": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "isVirtual": {
+            "type": "boolean",
+            "title": "Isvirtual"
+          },
+          "label": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "houseId": {
+            "type": "string",
+            "title": "Houseid"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "isVirtual",
+          "label",
+          "houseId"
+        ],
+        "title": "ResidentProfile"
+      },
+      "RoadEdge": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "fromNodeId": {
+            "type": "string",
+            "title": "Fromnodeid"
+          },
+          "toNodeId": {
+            "type": "string",
+            "title": "Tonodeid"
+          },
+          "highway": {
+            "type": "string",
+            "title": "Highway"
+          },
+          "widthMeters": {
+            "type": "number",
+            "title": "Widthmeters"
+          },
+          "lengthMeters": {
+            "type": "number",
+            "title": "Lengthmeters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "fromNodeId",
+          "toNodeId",
+          "highway",
+          "widthMeters",
+          "lengthMeters"
+        ],
+        "title": "RoadEdge"
+      },
+      "RoadNode": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "x": {
+            "type": "number",
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "title": "Y"
+          },
+          "z": {
+            "type": "number",
+            "title": "Z"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "x",
+          "y",
+          "z"
+        ],
+        "title": "RoadNode"
+      },
+      "ScenarioConfig": {
+        "properties": {
+          "scenarioId": {
+            "type": "string",
+            "title": "Scenarioid"
+          },
+          "regionId": {
+            "type": "string",
+            "title": "Regionid"
+          },
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "versionMode": {
+            "type": "string",
+            "enum": [
+              "ideal",
+              "reality"
+            ],
+            "title": "Versionmode"
+          },
+          "timeOfDay": {
+            "type": "string",
+            "enum": [
+              "night",
+              "day"
+            ],
+            "title": "Timeofday"
+          },
+          "localClockLabel": {
+            "type": "string",
+            "title": "Localclocklabel"
+          },
+          "title": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "isPost2027Prediction": {
+            "type": "boolean",
+            "title": "Ispost2027Prediction"
+          },
+          "predictionBanner": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "predictionReasons": {
+            "$ref": "#/components/schemas/PredictionReasons"
+          },
+          "resident": {
+            "$ref": "#/components/schemas/ResidentProfile"
+          },
+          "hubs": {
+            "$ref": "#/components/schemas/ScenarioHubs"
+          },
+          "medicalContacts": {
+            "items": {
+              "$ref": "#/components/schemas/MedicalContactSpec"
+            },
+            "type": "array",
+            "title": "Medicalcontacts"
+          },
+          "maxGeminiTurns": {
+            "type": "integer",
+            "title": "Maxgeminiturns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scenarioId",
+          "regionId",
+          "year",
+          "versionMode",
+          "timeOfDay",
+          "localClockLabel",
+          "title",
+          "isPost2027Prediction",
+          "predictionBanner",
+          "predictionReasons",
+          "resident",
+          "hubs",
+          "medicalContacts",
+          "maxGeminiTurns"
+        ],
+        "title": "ScenarioConfig"
+      },
+      "ScenarioHubs": {
+        "properties": {
+          "nightHospitalPoiId": {
+            "type": "string",
+            "title": "Nighthospitalpoiid"
+          },
+          "autonomousCarStandbyPoiId": {
+            "type": "string",
+            "title": "Autonomouscarstandbypoiid"
+          },
+          "droneHubPoiId": {
+            "type": "string",
+            "title": "Dronehubpoiid"
+          },
+          "excludedNightPoiIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Excludednightpoiids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "nightHospitalPoiId",
+          "autonomousCarStandbyPoiId",
+          "droneHubPoiId",
+          "excludedNightPoiIds"
+        ],
+        "title": "ScenarioHubs"
+      },
+      "SimulateRequest": {
+        "properties": {
+          "regionId": {
+            "type": "string",
+            "title": "Regionid",
+            "default": "goheung"
+          },
+          "year": {
+            "type": "integer",
+            "title": "Year",
+            "default": 2035
+          },
+          "versionMode": {
+            "type": "string",
+            "enum": [
+              "ideal",
+              "reality"
+            ],
+            "title": "Versionmode",
+            "default": "ideal"
+          },
+          "scenarioId": {
+            "type": "string",
+            "title": "Scenarioid",
+            "default": "goheung_2035_ideal_night_illness"
+          },
+          "forceReplay": {
+            "type": "boolean",
+            "title": "Forcereplay",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "SimulateRequest"
+      },
+      "SimulationResponse": {
+        "properties": {
+          "scenarioId": {
+            "type": "string",
+            "title": "Scenarioid"
+          },
+          "regionId": {
+            "type": "string",
+            "title": "Regionid"
+          },
+          "year": {
+            "type": "integer",
+            "title": "Year"
+          },
+          "versionMode": {
+            "type": "string",
+            "enum": [
+              "ideal",
+              "reality"
+            ],
+            "title": "Versionmode"
+          },
+          "executionSource": {
+            "type": "string",
+            "enum": [
+              "live_gemini",
+              "saved_replay"
+            ],
+            "title": "Executionsource"
+          },
+          "modelUsed": {
+            "type": "string",
+            "title": "Modelused"
+          },
+          "fallbackReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallbackreason"
+          },
+          "incidentSummary": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "closingMessage": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/SimulationStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "rejectedAttempts": {
+            "items": {
+              "$ref": "#/components/schemas/RejectedAttempt"
+            },
+            "type": "array",
+            "title": "Rejectedattempts"
+          },
+          "totalElapsedSeconds": {
+            "type": "number",
+            "title": "Totalelapsedseconds"
+          },
+          "totalCostKrw": {
+            "type": "integer",
+            "title": "Totalcostkrw"
+          },
+          "qaSummary": {
+            "$ref": "#/components/schemas/QaVerificationSummary"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scenarioId",
+          "regionId",
+          "year",
+          "versionMode",
+          "executionSource",
+          "modelUsed",
+          "incidentSummary",
+          "closingMessage",
+          "steps",
+          "rejectedAttempts",
+          "totalElapsedSeconds",
+          "totalCostKrw",
+          "qaSummary"
+        ],
+        "title": "SimulationResponse"
+      },
+      "SimulationStep": {
+        "properties": {
+          "stepIndex": {
+            "type": "integer",
+            "title": "Stepindex"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "product_action",
+              "medical_contact"
+            ],
+            "title": "Kind"
+          },
+          "actorId": {
+            "type": "string",
+            "title": "Actorid"
+          },
+          "actorLabel": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "actionId": {
+            "type": "string",
+            "title": "Actionid"
+          },
+          "actionLabel": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "isSimulatedConnection": {
+            "type": "boolean",
+            "title": "Issimulatedconnection"
+          },
+          "connectionBadge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LocalizedText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "startSec": {
+            "type": "number",
+            "title": "Startsec"
+          },
+          "endSec": {
+            "type": "number",
+            "title": "Endsec"
+          },
+          "durationSeconds": {
+            "type": "number",
+            "title": "Durationseconds"
+          },
+          "distanceMeters": {
+            "type": "number",
+            "title": "Distancemeters"
+          },
+          "costKrw": {
+            "type": "integer",
+            "title": "Costkrw"
+          },
+          "fromLabel": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "toLabel": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "path3d": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Path3D"
+          },
+          "reason": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "messageToResident": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "stepIndex",
+          "kind",
+          "actorId",
+          "actorLabel",
+          "actionId",
+          "actionLabel",
+          "isSimulatedConnection",
+          "startSec",
+          "endSec",
+          "durationSeconds",
+          "distanceMeters",
+          "costKrw",
+          "fromLabel",
+          "toLabel",
+          "path3d",
+          "reason",
+          "messageToResident"
+        ],
+        "title": "SimulationStep"
+      },
+      "SourceLink": {
+        "properties": {
+          "title": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url"
+        ],
+        "title": "SourceLink"
+      },
+      "SpeedSpec": {
+        "properties": {
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Basis"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SourceLink"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "$ref": "#/components/schemas/LocalizedText"
+          }
+        },
+        "type": "object",
+        "required": [
+          "value",
+          "basis",
+          "note"
+        ],
+        "title": "SpeedSpec"
+      },
+      "StartedInitiative": {
+        "properties": {
+          "label": {
+            "$ref": "#/components/schemas/LocalizedText"
+          },
+          "basis": {
+            "type": "string",
+            "enum": [
+              "fact",
+              "plan",
+              "assumption"
+            ],
+            "title": "Basis"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "basis",
+          "url"
+        ],
+        "title": "StartedInitiative"
+      },
+      "TerrainData": {
+        "properties": {
+          "regionId": {
+            "type": "string",
+            "title": "Regionid"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TerrainSourceInfo"
+          },
+          "bounds": {
+            "$ref": "#/components/schemas/MapBounds"
+          },
+          "gridStepMeters": {
+            "type": "number",
+            "title": "Gridstepmeters"
+          },
+          "cols": {
+            "type": "integer",
+            "title": "Cols"
+          },
+          "rows": {
+            "type": "integer",
+            "title": "Rows"
+          },
+          "heights": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Heights"
+          }
+        },
+        "type": "object",
+        "required": [
+          "regionId",
+          "source",
+          "bounds",
+          "gridStepMeters",
+          "cols",
+          "rows",
+          "heights"
+        ],
+        "title": "TerrainData"
+      },
+      "TerrainSourceInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "attribution": {
+            "type": "string",
+            "title": "Attribution"
+          },
+          "resolutionMeters": {
+            "type": "integer",
+            "title": "Resolutionmeters"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "attribution",
+          "resolutionMeters"
+        ],
+        "title": "TerrainSourceInfo"
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "Waterway": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "title": "Type"
+          },
+          "points": {
+            "items": {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            "type": "array",
+            "title": "Points"
+          }
+        },
+        "type": "object",
+        "required": [
+          "type",
+          "points"
+        ],
+        "title": "Waterway"
+      }
+    }
+  }
+}
