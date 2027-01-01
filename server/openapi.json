@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Future Rural Korea Simulator API",
-    "description": "Server-authoritative 2035 Goheung daily life simulation, farmland/road/building collision QA, common-clock continuity, and Vertex Agent Platform Gemini Village AI.",
-    "version": "0.3.0"
+    "description": "Server-authoritative 2035 Goheung full-day rural life simulation (Morning -> Afternoon -> Evening -> Night), farmland/road/building collision QA, common-clock continuity, and Vertex Agent Platform Gemini Village AI.",
+    "version": "0.4.0"
   },
   "paths": {
     "/api/health": {
@@ -78,7 +78,7 @@
     "/api/replay": {
       "get": {
         "summary": "Get Saved Replay",
-        "description": "Return a saved verified Gemini replay without invoking Gemini.",
+        "description": "Return a saved verified Gemini replay with server-calculated cumulative continuity, without invoking Gemini.",
         "operationId": "get_saved_replay_api_replay_get",
         "parameters": [
           {
@@ -89,6 +89,26 @@
               "type": "string",
               "default": "goheung_2035_ideal_morning",
               "title": "Scenarioid"
+            }
+          },
+          {
+            "name": "carryOverElapsedSeconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "number",
+              "default": 0.0,
+              "title": "Carryoverelapsedseconds"
+            }
+          },
+          {
+            "name": "carryOverCostKrw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "title": "Carryovercostkrw"
             }
           }
         ],
@@ -336,6 +356,13 @@
                 "type": "null"
               }
             ]
+          },
+          "savedMomentReplays": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/SimulationResponse"
+            },
+            "type": "object",
+            "title": "Savedmomentreplays"
           }
         },
         "type": "object",
@@ -2125,6 +2152,27 @@
             "type": "string",
             "title": "Scenarioid",
             "default": "goheung_2035_ideal_night_a"
+          },
+          "userQuestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Userquestion"
+          },
+          "carryOverElapsedSeconds": {
+            "type": "number",
+            "title": "Carryoverelapsedseconds",
+            "default": 0.0
+          },
+          "carryOverCostKrw": {
+            "type": "integer",
+            "title": "Carryovercostkrw",
+            "default": 0
           }
         },
         "type": "object",

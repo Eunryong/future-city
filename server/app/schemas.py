@@ -548,6 +548,7 @@ class BootstrapResponse(BaseModel):
     activeMomentId: MomentId = "morning"
     savedMorningReplay: SimulationResponse | None = None
     savedReplay: SimulationResponse | None = None
+    savedMomentReplays: dict[str, SimulationResponse] = Field(default_factory=dict)
 
 
 class SimulateRequest(BaseModel):
@@ -555,6 +556,9 @@ class SimulateRequest(BaseModel):
     year: int = Field(default=2035)
     versionMode: VersionMode = Field(default="ideal")
     scenarioId: str = Field(default="goheung_2035_ideal_night_a")
+    userQuestion: str | None = None
+    carryOverElapsedSeconds: float = 0.0
+    carryOverCostKrw: int = 0
 
 
 class SimulateMomentRequest(BaseModel):

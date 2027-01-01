@@ -167,8 +167,44 @@ def check_houses_off_roads(map_data: RegionMapData) -> list[str]:
     return violations
 
 
-def _point_on_any_road(px: float, pz: float, map_data: RegionMapData, nodes: dict) -> bool:
+def _build_road_grid(map_data: RegionMapData, nodes: dict, cell_size: float = 64.0) -> dict[tuple[int, int], list]:
+    road_grid: dict[tuple[int, int], list] = defaultdict(list)
     for edge in map_data.roadEdges:
+        na = nodes[edge.fromNodeId]
+        nb = nodes[edge.toNodeId]
+        gx0 = int(math.floor((min(na.x, nb.x) - 10.0) / cell_size))
+        gx1 = int(math.floor((max(na.x, nb.x) + 10.0) / cell_size))
+        gz0 = int(math.floor((min(na.z, nb.z) - 10.0) / cell_size))
+        gz1 = int(math.floor((max(na.z, nb.z) + 10.0) / cell_size))
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                road_grid[(gx, gz)].append(edge)
+    return road_grid
+
+
+def _build_bldg_grid(buildings: list[BuildingBox], cell_size: float = 64.0) -> dict[tuple[int, int], list[BuildingBox]]:
+    bldg_grid: dict[tuple[int, int], list[BuildingBox]] = defaultdict(list)
+    for bldg in buildings:
+        gx0 = int(math.floor((bldg.minX - 2.0) / cell_size))
+        gx1 = int(math.floor((bldg.maxX + 2.0) / cell_size))
+        gz0 = int(math.floor((bldg.minZ - 2.0) / cell_size))
+        gz1 = int(math.floor((bldg.maxZ + 2.0) / cell_size))
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                bldg_grid[(gx, gz)].append(bldg)
+    return bldg_grid
+
+
+def _point_on_any_road(
+    px: float,
+    pz: float,
+    nodes: dict,
+    road_grid: dict[tuple[int, int], list],
+    cell_size: float = 64.0,
+) -> bool:
+    gx = int(math.floor(px / cell_size))
+    gz = int(math.floor(pz / cell_size))
+    for edge in road_grid.get((gx, gz), ()):
         na = nodes[edge.fromNodeId]
         nb = nodes[edge.toNodeId]
         tol = edge.widthMeters * 0.5 + 0.45
@@ -199,6 +235,9 @@ def validate_car_path(path3d: list[list[float]], map_data: RegionMapData) -> lis
     if len(path3d) < 2:
         return ["Road vehicle path must have at least 2 points"]
     nodes = {n.id: n for n in map_data.roadNodes}
+    cell_size = 64.0
+    road_grid = _build_road_grid(map_data, nodes, cell_size)
+    bldg_grid = _build_bldg_grid(map_data.buildings, cell_size)
 
     for i, (pa, pb) in enumerate(zip(path3d, path3d[1:])):
         seg_len = math.hypot(pb[0] - pa[0], pb[2] - pa[2])
@@ -207,17 +246,27 @@ def validate_car_path(path3d: list[list[float]], map_data: RegionMapData) -> lis
             t = s / (samples - 1)
             sx = pa[0] + (pb[0] - pa[0]) * t
             sz = pa[2] + (pb[2] - pa[2]) * t
-            if not _point_on_any_road(sx, sz, map_data, nodes):
+            if not _point_on_any_road(sx, sz, nodes, road_grid, cell_size):
                 violations.append(
                     f"Car left road network at segment {i} ({sx:.1f}, {sz:.1f})"
                 )
                 break
 
-        for bldg in map_data.buildings:
-            if segment_intersects_aabb_2d(
-                pa[0], pa[2], pb[0], pb[2], bldg.minX, bldg.maxX, bldg.minZ, bldg.maxZ, pad=0.05
-            ):
-                violations.append(f"Car collided with building {bldg.id} at segment {i}")
+        gx0 = int(math.floor(min(pa[0], pb[0]) / cell_size))
+        gx1 = int(math.floor(max(pa[0], pb[0]) / cell_size))
+        gz0 = int(math.floor(min(pa[2], pb[2]) / cell_size))
+        gz1 = int(math.floor(max(pa[2], pb[2]) / cell_size))
+        seen_b: set[str] = set()
+        for gx in range(gx0, gx1 + 1):
+            for gz in range(gz0, gz1 + 1):
+                for bldg in bldg_grid.get((gx, gz), ()):
+                    if bldg.id in seen_b:
+                        continue
+                    seen_b.add(bldg.id)
+                    if segment_intersects_aabb_2d(
+                        pa[0], pa[2], pb[0], pb[2], bldg.minX, bldg.maxX, bldg.minZ, bldg.maxZ, pad=0.05
+                    ):
+                        violations.append(f"Car collided with building {bldg.id} at segment {i}")
     return violations
 
 

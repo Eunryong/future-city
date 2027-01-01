@@ -24,7 +24,9 @@ KST = timezone(timedelta(hours=9))
 
 
 def build_gemini_tools(
-    scenario: ScenarioConfig, products_by_id: dict[str, ProductSpec]
+    scenario: ScenarioConfig,
+    products_by_id: dict[str, ProductSpec],
+    allow_question_refusal: bool = False,
 ) -> list[dict[str, Any]]:
     product_ids = sorted(products_by_id.keys())
     all_action_ids = sorted({c.actionId for p in products_by_id.values() for c in p.canDo})
@@ -40,10 +42,32 @@ def build_gemini_tools(
         *scenario.hubs.excludedNightPoiIds,
     ]
 
-    return [
-        {
-            "type": "function",
-            "name": "report_incident_scene",
+    tools: list[dict[str, Any]] = []
+    if allow_question_refusal:
+        tools.append(
+            {
+                "type": "function",
+                "name": "politely_decline_unrelated_question",
+                "description": (
+                    "Call ONLY when the user's question has nothing to do with rural living, "
+                    "night emergency support, or village technology in Goheung."
+                ),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "message_en": {"type": "string"},
+                        "message_ko": {"type": "string"},
+                    },
+                    "required": ["message_en", "message_ko"],
+                },
+            }
+        )
+
+    tools.extend(
+        [
+            {
+                "type": "function",
+                "name": "report_incident_scene",
             "description": (
                 "Record a concise bilingual scene summary of the nocturnal body-state alert "
                 "without naming or diagnosing any disease, and without writing numbers."
@@ -208,7 +232,9 @@ def build_gemini_tools(
                 "required": ["closing_message_en", "closing_message_ko"],
             },
         },
-    ]
+        ]
+    )
+    return tools
 
 
 def build_system_instruction(
@@ -286,29 +312,41 @@ def run_live_gemini_judgment(
     products_by_id: dict[str, ProductSpec],
     settings: Settings,
     custom_client: Any | None = None,
+    user_question: str | None = None,
+    carry_over_sec: float = 0.0,
+    carry_over_cost_krw: int = 0,
 ) -> SimulationResponse:
     """Execute real multi-turn Gemini judgment loop (never substitutes a hand-written replay as Gemini!)."""
+    has_question = bool(user_question and user_question.strip())
     session = SimulationSession(
         scenario=scenario,
         map_data=map_data,
         products_by_id=products_by_id,
+        user_question=user_question.strip() if has_question and user_question else None,
+        carry_over_sec=carry_over_sec,
+        carry_over_cost_krw=carry_over_cost_krw,
     )
-    tools = build_gemini_tools(scenario, products_by_id)
+    tools = build_gemini_tools(scenario, products_by_id, allow_question_refusal=has_question)
     sys_inst = build_system_instruction(scenario, products_by_id)
+    if has_question:
+        sys_inst += (
+            "\n\nUSER QUESTION HANDLING:\n"
+            "- If the user's question is unrelated to rural living, night safety, or village technology, "
+            "call 'politely_decline_unrelated_question' and stop. Otherwise enact the night assistance scene through tool calls."
+        )
     max_turns = min(settings.max_gemini_turns, scenario.maxGeminiTurns)
+
+    prompt_text = (
+        f"Emergency alert active at {scenario.localClockLabel} in {scenario.regionId} "
+        f"(Condition {scenario.conditionCode}). Assess options and coordinate safe, fastest assistance."
+    )
+    if has_question and user_question:
+        prompt_text += f" User question: \"{user_question.strip()}\"."
 
     history: list[dict[str, Any]] = [
         {
             "type": "user_input",
-            "content": [
-                {
-                    "type": "text",
-                    "text": (
-                        f"Emergency alert active at {scenario.localClockLabel} in {scenario.regionId} "
-                        f"(Condition {scenario.conditionCode}). Assess options and coordinate safe, fastest assistance."
-                    ),
-                }
-            ],
+            "content": [{"type": "text", "text": prompt_text}],
         }
     ]
 
@@ -374,7 +412,9 @@ def run_live_gemini_judgment(
                 or {}
             )
 
-            if fn_name == "report_incident_scene":
+            if fn_name == "politely_decline_unrelated_question":
+                result = session.handle_politely_decline(turn, raw_args)
+            elif fn_name == "report_incident_scene":
                 result = session.handle_report_incident(turn, raw_args)
             elif fn_name == "estimate_action":
                 result = session.handle_estimate_action(turn, raw_args)
@@ -438,8 +478,15 @@ def build_day_moment_tools(
     avail_products = [p for p in world.products if p.availability.availableFromYear <= world.year]
     product_ids = sorted(p.id for p in avail_products)
     all_action_ids = sorted({c.actionId for p in avail_products for c in p.canDo})
+    resident_activities = [
+        "walk_to_inspect_field",
+        "board_shuttle_for_market",
+        "shop_at_traditional_market",
+        "check_driveway_parcel",
+        "walk_to_meet_neighbor",
+    ]
     estimator_targets = sorted(set(product_ids) | {"resident_person"})
-    estimator_actions = sorted(set(all_action_ids) | {"walk_to_inspect_field"})
+    estimator_actions = sorted(set(all_action_ids) | set(resident_activities))
     farmland_ids = [f.id for f in map_data.farmlands]
     poi_ids = [p.id for p in map_data.pois]
     destination_options = [
@@ -447,6 +494,7 @@ def build_day_moment_tools(
         "resident_interior",
         "resident_door",
         "resident_driveway",
+        "home_model_002",
         *farmland_ids,
         *poi_ids,
     ]
@@ -542,17 +590,18 @@ def build_day_moment_tools(
             "type": "function",
             "name": "guide_resident_activity",
             "description": (
-                "Move 'Me' (the resident) in the village — for example walking from my front porch to the edge of "
-                "'farmland_goheung_01' to inspect the tilled rows."
+                "Move 'Me' (the resident) in the village — e.g., walking out to inspect the field, "
+                "boarding the shuttle / shopping at Goheung Traditional Market, checking a driveway parcel, "
+                "or strolling along our lane to greet my next-door neighbor ('home_model_002')."
             ),
             "parameters": {
                 "type": "object",
                 "properties": {
                     "activity_id": {
                         "type": "string",
-                        "enum": ["walk_to_inspect_field"],
+                        "enum": resident_activities,
                     },
-                    "destination_id": {"type": "string", "enum": farmland_ids or ["farmland_goheung_01"]},
+                    "destination_id": {"type": "string", "enum": destination_options},
                     "reason_en": {"type": "string"},
                     "reason_ko": {"type": "string"},
                     "message_to_resident_en": {
@@ -561,7 +610,7 @@ def build_day_moment_tools(
                     },
                     "message_to_resident_ko": {
                         "type": "string",
-                        "description": "내가 직접 밭가로 걸어가 결과를 살피는 한국어 자막 문장 (숫자 금지).",
+                        "description": "내가 마을에서 겪는 일을 알려 주는 한국어 자막 문장 (숫자 금지).",
                     },
                 },
                 "required": [
@@ -621,7 +670,8 @@ def build_day_moment_system_instruction(
         "'dispatch_product_action' and 'guide_resident_activity' to enact the moment in the village, and 'finish_moment' when complete.\n\n"
         "CURRENT VILLAGE STATE:\n"
         f"- World: {world.regionId} · Year {world.year} ({world.versionMode}) | Moment: {moment.momentId} ({moment.localClockLabel}, {moment.timeOfDay})\n"
-        "- My Home: 'home_resident_01' | Primary Field Beside My Home: 'farmland_goheung_01' (OpenStreetMap farmland)\n\n"
+        "- My Home: 'home_resident_01' | Next-Door Neighbor's House: 'home_model_002' | Primary Field Beside My Home: 'farmland_goheung_01' (OpenStreetMap farmland)\n"
+        "- Traditional Market: 'poi_goheung_traditional_market' | Mobility Hub: 'poi_goheung_bus_terminal'\n\n"
         "2035 VILLAGE PRODUCTS:\n"
         + "\n".join(prod_lines)
         + "\n\n2035 VILLAGE FACILITIES:\n"

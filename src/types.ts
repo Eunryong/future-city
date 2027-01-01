@@ -50,7 +50,7 @@ export interface paths {
         };
         /**
          * Get Saved Replay
-         * @description Return a saved verified Gemini replay without invoking Gemini.
+         * @description Return a saved verified Gemini replay with server-calculated cumulative continuity, without invoking Gemini.
          */
         get: operations["get_saved_replay_api_replay_get"];
         put?: never;
@@ -155,6 +155,10 @@ export interface components {
             activeMomentId: "morning" | "afternoon" | "evening" | "night";
             savedMorningReplay?: components["schemas"]["SimulationResponse"] | null;
             savedReplay?: components["schemas"]["SimulationResponse"] | null;
+            /** Savedmomentreplays */
+            savedMomentReplays?: {
+                [key: string]: components["schemas"]["SimulationResponse"];
+            };
         };
         /** BuildingBox */
         BuildingBox: {
@@ -845,6 +849,18 @@ export interface components {
              * @default goheung_2035_ideal_night_a
              */
             scenarioId: string;
+            /** Userquestion */
+            userQuestion?: string | null;
+            /**
+             * Carryoverelapsedseconds
+             * @default 0
+             */
+            carryOverElapsedSeconds: number;
+            /**
+             * Carryovercostkrw
+             * @default 0
+             */
+            carryOverCostKrw: number;
         };
         /** SimulationResponse */
         SimulationResponse: {
@@ -1236,6 +1252,8 @@ export interface operations {
         parameters: {
             query?: {
                 scenarioId?: string;
+                carryOverElapsedSeconds?: number;
+                carryOverCostKrw?: number;
             };
             header?: never;
             path?: never;

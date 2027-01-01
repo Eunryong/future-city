@@ -167,11 +167,30 @@ def compute_action_cost_krw(product: ProductSpec, version_mode: str, distance_m:
     return int(round(spec.perUseKrw + spec.perKmKrw * km))
 
 
+def apply_carry_over(
+    resp: SimulationResponse, carry_over_sec: float = 0.0, carry_over_cost_krw: int = 0
+) -> SimulationResponse:
+    """Deterministically attach cumulative carry-over time and cost from earlier moments of the day."""
+    c_sec = round(float(carry_over_sec), 1)
+    c_cost = int(carry_over_cost_krw)
+    return resp.model_copy(
+        update={
+            "carryOverElapsedSeconds": c_sec,
+            "carryOverCostKrw": c_cost,
+            "cumulativeElapsedSeconds": round(c_sec + resp.totalElapsedSeconds, 1),
+            "cumulativeCostKrw": c_cost + resp.totalCostKrw,
+        }
+    )
+
+
 @dataclass
 class SimulationSession:
     scenario: ScenarioConfig
     map_data: RegionMapData
     products_by_id: dict[str, ProductSpec]
+    user_question: str | None = None
+    carry_over_sec: float = 0.0
+    carry_over_cost_krw: int = 0
     pois_by_id: dict[str, PoiItem] = field(init=False)
     resident_house: HouseItem = field(init=False)
 
@@ -184,6 +203,8 @@ class SimulationSession:
     rejected_attempts: list[RejectedAttempt] = field(default_factory=list)
     decision_log: list[DecisionLogEntry] = field(default_factory=list)
     pending_rejection_flag: bool = False
+    refused_unrelated: bool = False
+    refusal_message: LocalizedText | None = None
 
     # World milestones on the common clock
     watch_alert_end_sec: float | None = None
@@ -394,6 +415,32 @@ class SimulationSession:
         dur = round(dist / speed_mps + 15.0, 1)
         cost = compute_action_cost_krw(drone, self.scenario.versionMode, dist)
         return path, dist, dur, cost
+
+    # --- Tool 0: politely_decline_unrelated_question (when user asks off-topic question at night) ---
+
+    def handle_politely_decline(self, turn: int, args: dict) -> dict:
+        en = sanitize_ai_text(str(args.get("message_en") or "").strip())
+        ko = sanitize_ai_text(str(args.get("message_ko") or "").strip())
+        if not en or not ko:
+            return self.record_rejection(
+                turn,
+                "politely_decline_unrelated_question",
+                args,
+                "Both message_en and message_ko are required when politely declining an unrelated question.",
+            )
+        self.refused_unrelated = True
+        self.refusal_message = LocalizedText(en=en, ko=ko)
+        self.steps = []
+        self.completed = True
+        self._log_decision(
+            turn,
+            "accepted",
+            "politely_decline_unrelated_question",
+            "Politely declined off-topic question",
+            "지방 생활·기술과 무관한 질문 정중히 거절",
+            ko,
+        )
+        return {"accepted": True, "completed": True, "refusedUnrelatedQuestion": True}
 
     # --- Tool 1: report_incident_scene ---
 
@@ -1575,36 +1622,46 @@ class SimulationSession:
         token_usage: TokenUsage | None = None,
         fallback_reason: str | None = None,
     ) -> SimulationResponse:
-        incident = self.incident_summary or LocalizedText(
-            en="Late at night in Goheung-eup, a solo virtual resident's health watch detected a sudden body-state shift and alerted Village AI.",
-            ko="깊은 밤 고흥읍에서 혼자 지내는 가상 주민의 건강 시계가 갑작스러운 몸 상태 변화 신호를 감지해 마을 AI에 알렸습니다.",
-        )
-        closing = self.closing_message or LocalizedText(
-            en="The resident arrived safely at Goheung General Hospital's emergency room and completed handover.",
-            ko="주민이 고흥종합병원 응급실에 안전하게 도착해 의료진 인계를 마쳤습니다.",
-        )
-        pre_notified = bool(
-            self.on_call_notified
-            and self.on_call_completed_at_sec is not None
-            and self.resident_at_hospital_at_sec is not None
-            and self.on_call_completed_at_sec <= self.resident_at_hospital_at_sec
-        )
+        if self.refused_unrelated and self.refusal_message is not None:
+            incident = self.refusal_message
+            closing = self.refusal_message
+            pre_notified = False
+        else:
+            incident = self.incident_summary or LocalizedText(
+                en="Late at night in Goheung-eup, a solo virtual resident's health watch detected a sudden body-state shift and alerted Village AI.",
+                ko="깊은 밤 고흥읍에서 혼자 지내는 가상 주민의 건강 시계가 갑작스러운 몸 상태 변화 신호를 감지해 마을 AI에 알렸습니다.",
+            )
+            closing = self.closing_message or LocalizedText(
+                en="The resident arrived safely at Goheung General Hospital's emergency room and completed handover.",
+                ko="주민이 고흥종합병원 응급실에 안전하게 도착해 의료진 인계를 마쳤습니다.",
+            )
+            pre_notified = bool(
+                self.on_call_notified
+                and self.on_call_completed_at_sec is not None
+                and self.resident_at_hospital_at_sec is not None
+                and self.on_call_completed_at_sec <= self.resident_at_hospital_at_sec
+            )
+        tot_sec = self.total_elapsed_seconds()
+        tot_krw = self.total_cost_krw()
         qa = evaluate_simulation_qa(
             steps=self.steps,
             incident_summary=incident,
             closing_message=closing,
-            total_elapsed_seconds=self.total_elapsed_seconds(),
-            total_cost_krw=self.total_cost_krw(),
+            total_elapsed_seconds=tot_sec,
+            total_cost_krw=tot_krw,
             scenario=self.scenario,
             products_by_id=self.products_by_id,
             map_data=self.map_data,
+            refused_unrelated=self.refused_unrelated,
         )
-        tot_sec = self.total_elapsed_seconds()
-        tot_krw = self.total_cost_krw()
         return SimulationResponse(
             scenarioId=self.scenario.scenarioId,
             momentId="night",
             timeOfDay="night",
+            choiceId=self.scenario.scenarioId,
+            userQuestion=self.user_question,
+            refusedUnrelatedQuestion=self.refused_unrelated,
+            refusalMessage=self.refusal_message,
             conditionCode=self.scenario.conditionCode,
             regionId=self.scenario.regionId,
             year=self.scenario.year,
@@ -1623,10 +1680,10 @@ class SimulationSession:
             decisionLog=self.decision_log,
             totalElapsedSeconds=tot_sec,
             totalCostKrw=tot_krw,
-            carryOverElapsedSeconds=0.0,
-            carryOverCostKrw=0,
-            cumulativeElapsedSeconds=tot_sec,
-            cumulativeCostKrw=tot_krw,
+            carryOverElapsedSeconds=round(self.carry_over_sec, 1),
+            carryOverCostKrw=self.carry_over_cost_krw,
+            cumulativeElapsedSeconds=round(self.carry_over_sec + tot_sec, 1),
+            cumulativeCostKrw=self.carry_over_cost_krw + tot_krw,
             handoverDurationSeconds=self.handover_duration_sec,
             onCallPreNotified=pre_notified,
             qaSummary=qa,
@@ -1642,12 +1699,29 @@ def evaluate_simulation_qa(
     scenario: ScenarioConfig,
     products_by_id: dict[str, ProductSpec],
     map_data: RegionMapData,
+    refused_unrelated: bool = False,
 ) -> QaVerificationSummary:
     houses_by_id = {h.id: h for h in map_data.houses}
     resident_house = houses_by_id[scenario.resident.houseId]
     allowed_medical = {c.targetId for c in scenario.medicalContacts}
 
     houses_violations = check_houses_off_roads(map_data)
+    if refused_unrelated and len(steps) == 0:
+        diag_v = [
+            f"Medical diagnosis expression detected: '{t}'"
+            for t in (incident_summary.en, incident_summary.ko, closing_message.en, closing_message.ko)
+            if contains_medical_diagnosis(t)
+        ]
+        all_v = houses_violations + diag_v
+        return QaVerificationSummary(
+            allPassed=(len(all_v) == 0),
+            capabilitiesValid=True,
+            trajectoriesValid=True,
+            housesOffRoadsValid=(len(houses_violations) == 0),
+            commonClockValid=(total_elapsed_seconds == 0.0 and total_cost_krw == 0),
+            noMedicalDiagnosisValid=(len(diag_v) == 0),
+            violations=all_v,
+        )
     cap_ok, traj_ok, world_prod_ok, farmland_ok, step_violations = validate_step_capabilities_and_paths(
         steps=steps,
         products_by_id=products_by_id,
@@ -1879,6 +1953,53 @@ def compute_resident_to_field_walk_path(
     return fallback, polyline_length_3d(fallback)
 
 
+def compute_resident_to_neighbor_walk_path(
+    resident_house: HouseItem, neighbor_house: HouseItem, map_data: RegionMapData
+) -> tuple[list[list[float]], float]:
+    """Build a collision-free lane walk from my front door to my next-door neighbor's driveway."""
+    door = list(resident_house.doorPoint)
+    res_drv = list(resident_house.drivewayPolyline[-1])
+    nb_drv = list(neighbor_house.drivewayPolyline[-1])
+    road_pts, _ = shortest_road_path(map_data, resident_house.roadNodeId, neighbor_house.roadNodeId)
+
+    raw_pts = [door, res_drv]
+    # Keep intermediate lane corners up to the point closest to neighbor driveway
+    for rp in road_pts[1:]:
+        if math.hypot(rp[0] - nb_drv[0], rp[2] - nb_drv[2]) > 8.5:
+            raw_pts.append(rp)
+        else:
+            raw_pts.append(rp)
+            break
+    raw_pts.append(nb_drv)
+
+    dedup: list[list[float]] = []
+    for pt in raw_pts:
+        if not dedup or math.hypot(pt[0] - dedup[-1][0], pt[2] - dedup[-1][2]) > 0.35:
+            dedup.append(pt)
+    return dedup, polyline_length_3d(dedup)
+
+
+def compute_market_frontage_walk_path(map_data: RegionMapData) -> tuple[list[list[float]], float]:
+    """Short stroll right along the street frontage of Goheung Traditional Market."""
+    mkt = next(p for p in map_data.pois if p.id == "poi_goheung_traditional_market")
+    nodes = {n.id: n for n in map_data.roadNodes}
+    rn = nodes[mkt.roadNodeId]
+    adj_edges = [e for e in map_data.roadEdges if e.fromNodeId == rn.id or e.toNodeId == rn.id]
+    if adj_edges:
+        e0 = adj_edges[0]
+        other_id = e0.toNodeId if e0.fromNodeId == rn.id else e0.fromNodeId
+        on = nodes[other_id]
+        mid = [
+            round(rn.x + (on.x - rn.x) * 0.45, 2),
+            round(rn.y + (on.y - rn.y) * 0.45, 2),
+            round(rn.z + (on.z - rn.z) * 0.45, 2),
+        ]
+        pts = [[round(rn.x, 2), round(rn.y, 2), round(rn.z, 2)], mid, [round(rn.x, 2), round(rn.y, 2), round(rn.z, 2)]]
+        return pts, polyline_length_3d(pts)
+    p = list(mkt.roadPoint)
+    return [p, [round(p[0] + 5.0, 2), p[1], p[2]], p], 10.0
+
+
 def evaluate_moment_qa(
     steps: list[SimulationStep],
     incident_summary: LocalizedText,
@@ -2010,9 +2131,13 @@ class DayMomentSession:
     pois_by_id: dict[str, PoiItem] = field(init=False)
     farmlands_by_id: dict[str, FarmlandPlot] = field(init=False)
     resident_house: HouseItem = field(init=False)
+    neighbor_house: HouseItem = field(init=False)
 
     common_clock_sec: float = 0.0
     actor_busy_until: dict[str, float] = field(default_factory=dict)
+    car_at_home_sec: float | None = None
+    market_arrival_sec: float | None = None
+    market_depart_sec: float | None = None
     scene_summary: LocalizedText | None = None
     closing_message: LocalizedText | None = None
     steps: list[SimulationStep] = field(default_factory=list)
@@ -2030,6 +2155,17 @@ class DayMomentSession:
         self.pois_by_id = {p.id: p for p in self.map_data.pois}
         self.farmlands_by_id = {f.id: f for f in self.map_data.farmlands}
         self.resident_house = next((h for h in self.map_data.houses if h.isResidentHome), self.map_data.houses[0])
+        non_res = [h for h in self.map_data.houses if not h.isResidentHome]
+        self.neighbor_house = next(
+            (h for h in non_res if h.id == "home_model_002"),
+            min(
+                non_res,
+                key=lambda h: math.hypot(
+                    h.doorPoint[0] - self.resident_house.doorPoint[0],
+                    h.doorPoint[2] - self.resident_house.doorPoint[2],
+                ),
+            ),
+        )
 
     def _log_decision(
         self,
@@ -2125,9 +2261,23 @@ class DayMomentSession:
         dest_id = str(args.get("destination_id") or "").strip()
 
         if target == "resident_person":
-            plot = self._primary_farmland()
-            _, dist = compute_resident_to_field_walk_path(self.resident_house, plot, self.map_data)
-            dur = round(dist / 1.25 + 4.0, 1)
+            if action_id == "walk_to_meet_neighbor":
+                _, dist = compute_resident_to_neighbor_walk_path(
+                    self.resident_house, self.neighbor_house, self.map_data
+                )
+                dur = round(dist / 1.15 + 22.0, 1)
+            elif action_id == "shop_at_traditional_market":
+                _, dist = compute_market_frontage_walk_path(self.map_data)
+                dur = 24.0
+            elif action_id in ("board_shuttle_for_market", "check_driveway_parcel"):
+                door = list(self.resident_house.doorPoint)
+                drv = list(self.resident_house.drivewayPolyline[-1])
+                dist = polyline_length_3d([door, drv])
+                dur = round(dist / 1.2 + 5.0, 1)
+            else:
+                plot = self._primary_farmland()
+                _, dist = compute_resident_to_field_walk_path(self.resident_house, plot, self.map_data)
+                dur = round(dist / 1.25 + 6.0, 1)
             out = {
                 "estimated": True,
                 "executed": False,
@@ -2139,7 +2289,12 @@ class DayMomentSession:
                 "estimatedCostKrw": 0,
             }
             self._log_decision(
-                turn, "estimate", "estimate_action", f"Estimated resident walk ({dur}s, 0 KRW)", f"예상 조회: 나의 이동 ({dur}초, 0원)", f"distance={dist}m"
+                turn,
+                "estimate",
+                "estimate_action",
+                f"Estimated resident.{action_id} ({dur}s, 0 KRW)",
+                f"예상 조회: 나의 행동 · {action_id} ({dur}초, 0원)",
+                f"distance={dist}m",
             )
             return out
 
@@ -2194,8 +2349,20 @@ class DayMomentSession:
             interior = list(self.resident_house.interiorPoint)
             door = list(self.resident_house.doorPoint)
             driveway_end = list(self.resident_house.drivewayPolyline[-1])
-            dist = polyline_length_3d([interior, door] if action_id == "open_door" else [door, driveway_end, door])
-            dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+            mid = [
+                round((door[0] + driveway_end[0]) * 0.5, 2),
+                round((door[1] + driveway_end[1]) * 0.5, 2),
+                round((door[2] + driveway_end[2]) * 0.5, 2),
+            ]
+            if action_id == "open_door":
+                dist = polyline_length_3d([interior, door])
+                dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+            elif action_id == "carry_items":
+                dist = polyline_length_3d([door, mid, door, interior, door])
+                dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 14.0, 1)
+            else:
+                dist = polyline_length_3d([interior, door, driveway_end])
+                dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
             cost = compute_action_cost_krw(product, self.world.versionMode, dist)
             out = {
                 "estimated": True,
@@ -2219,10 +2386,23 @@ class DayMomentSession:
                 "estimatedDistanceMeters": dist,
                 "estimatedCostKrw": cost,
             }
-        else:
+        elif product.id == "autonomous_car":
             term = self.pois_by_id["poi_goheung_bus_terminal"]
-            _, dist = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
-            dur = round(dist / max(1.0, product.speedKmh.value / 3.6) + 8.0, 1)
+            mkt = self.pois_by_id["poi_goheung_traditional_market"]
+            speed_mps = max(1.0, product.speedKmh.value / 3.6)
+            if action_id == "visit_market":
+                _, d_out = shortest_road_path(self.map_data, self.resident_house.roadNodeId, mkt.roadNodeId)
+                _, d_back = shortest_road_path(self.map_data, mkt.roadNodeId, self.resident_house.roadNodeId)
+                if self.car_at_home_sec is not None:
+                    dist = round(d_out + d_back, 2)
+                    dur = round(dist / speed_mps + 25.0, 1)
+                else:
+                    _, d_pick = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
+                    dist = round(d_pick + d_out + d_back, 2)
+                    dur = round(dist / speed_mps + 33.0, 1)
+            else:
+                _, dist = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
+                dur = round(dist / speed_mps + 8.0, 1)
             cost = compute_action_cost_krw(product, self.world.versionMode, dist)
             out = {
                 "estimated": True,
@@ -2231,6 +2411,15 @@ class DayMomentSession:
                 "estimatedDurationSeconds": dur,
                 "estimatedDistanceMeters": dist,
                 "estimatedCostKrw": cost,
+            }
+        else:
+            out = {
+                "estimated": True,
+                "executed": False,
+                "feasible": True,
+                "estimatedDurationSeconds": 5.0,
+                "estimatedDistanceMeters": 0.0,
+                "estimatedCostKrw": 0,
             }
 
         self._log_decision(
@@ -2327,14 +2516,24 @@ class DayMomentSession:
                 round((door[1] + driveway_end[1]) * 0.5, 2),
                 round((door[2] + driveway_end[2]) * 0.5, 2),
             ]
-            path = [interior, door] if action_id == "open_door" else [door, mid, door]
-            dist = polyline_length_3d(path)
-            dur = round(dist / max(0.5, product.speedKmh.value / 3.6) + 6.0, 1)
+            speed_mps = max(0.5, product.speedKmh.value / 3.6)
+            if action_id == "open_door":
+                path = [interior, door]
+                dist = polyline_length_3d(path)
+                dur = round(dist / speed_mps + 6.0, 1)
+            elif action_id == "carry_items":
+                path = [door, mid, door, interior, door]
+                dist = polyline_length_3d(path)
+                dur = round(dist / speed_mps + 14.0, 1)
+            else:
+                path = [interior, door, driveway_end]
+                dist = polyline_length_3d(path)
+                dur = round(dist / speed_mps + 6.0, 1)
             start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("home_robot", 0.0)), 1)
             end_s = round(start_s + dur, 1)
             cost = compute_action_cost_krw(product, self.world.versionMode, dist)
             from_lbl = self.resident_house.name
-            to_lbl = LocalizedText(en="Front Porch & Yard", ko="내 집 현관과 마당")
+            to_lbl = LocalizedText(en="Front Porch & Driveway", ko="내 집 현관과 진입로")
 
         elif product_id == "delivery_drone":
             if dest_id not in ("", "resident_driveway", self.resident_house.id):
@@ -2358,18 +2557,77 @@ class DayMomentSession:
 
         elif product_id == "autonomous_car":
             term = self.pois_by_id["poi_goheung_bus_terminal"]
+            mkt = self.pois_by_id["poi_goheung_traditional_market"]
+            speed_mps = max(1.0, product.speedKmh.value / 3.6)
+
             if action_id == "pickup_at_home":
+                if dest_id not in ("", "resident_driveway", self.resident_house.id):
+                    return self.record_rejection(
+                        turn,
+                        "dispatch_product_action",
+                        args,
+                        f"pickup_at_home must target my house ('{self.resident_house.id}' or 'resident_driveway'), not '{dest_id}'.",
+                    )
                 path, dist = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
+                dur = round(dist / speed_mps + 8.0, 1)
+                start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
+                end_s = round(start_s + dur, 1)
+                self.car_at_home_sec = end_s
                 from_lbl = term.name
                 to_lbl = LocalizedText(en="Front of My Driveway", ko="내 집 진입로 앞")
+            elif action_id == "visit_market":
+                if dest_id not in ("", "poi_goheung_traditional_market", self.resident_house.id, "resident_driveway"):
+                    return self.record_rejection(
+                        turn,
+                        "dispatch_product_action",
+                        args,
+                        f"visit_market targets 'poi_goheung_traditional_market', not '{dest_id}'.",
+                    )
+                p_out, d_out = shortest_road_path(self.map_data, self.resident_house.roadNodeId, mkt.roadNodeId)
+                p_back, d_back = shortest_road_path(self.map_data, mkt.roadNodeId, self.resident_house.roadNodeId)
+                market_stop_s = 25.0
+                if self.car_at_home_sec is not None:
+                    start_s = round(
+                        max(
+                            self.common_clock_sec,
+                            self.actor_busy_until.get("autonomous_car", 0.0),
+                            self.car_at_home_sec,
+                        ),
+                        1,
+                    )
+                    path = p_out + p_back[1:]
+                    dist = round(d_out + d_back, 2)
+                    dur = round(dist / speed_mps + market_stop_s, 1)
+                    self.market_arrival_sec = round(start_s + d_out / speed_mps, 1)
+                    self.market_depart_sec = round(self.market_arrival_sec + market_stop_s, 1)
+                    from_lbl = LocalizedText(en="Front of My Driveway", ko="내 집 진입로 앞")
+                    to_lbl = LocalizedText(
+                        en="Goheung Traditional Market & Return Home",
+                        ko="고흥전통시장 장보기 왕복",
+                    )
+                else:
+                    p_pick, d_pick = shortest_road_path(self.map_data, term.roadNodeId, self.resident_house.roadNodeId)
+                    start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
+                    path = p_pick + p_out[1:] + p_back[1:]
+                    dist = round(d_pick + d_out + d_back, 2)
+                    dur = round(dist / speed_mps + 8.0 + market_stop_s, 1)
+                    self.car_at_home_sec = round(start_s + d_pick / speed_mps + 8.0, 1)
+                    self.market_arrival_sec = round(self.car_at_home_sec + d_out / speed_mps, 1)
+                    self.market_depart_sec = round(self.market_arrival_sec + market_stop_s, 1)
+                    from_lbl = term.name
+                    to_lbl = LocalizedText(
+                        en="My Home → Goheung Traditional Market → My Home",
+                        ko="내 집 → 고흥전통시장 → 내 집",
+                    )
+                end_s = round(start_s + dur, 1)
             else:
                 hosp = self.pois_by_id["poi_goheung_general_hospital"]
                 path, dist = shortest_road_path(self.map_data, self.resident_house.roadNodeId, hosp.roadNodeId)
+                dur = round(dist / speed_mps + 8.0, 1)
+                start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
+                end_s = round(start_s + dur, 1)
                 from_lbl = LocalizedText(en="Front of My Driveway", ko="내 집 진입로 앞")
                 to_lbl = hosp.name
-            dur = round(dist / max(1.0, product.speedKmh.value / 3.6) + 8.0, 1)
-            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("autonomous_car", 0.0)), 1)
-            end_s = round(start_s + dur, 1)
             cost = compute_action_cost_krw(product, self.world.versionMode, dist)
         else:
             return self.record_rejection(turn, "dispatch_product_action", args, f"Action '{action_id}' is not applicable in this moment.")
@@ -2429,17 +2687,133 @@ class DayMomentSession:
 
     def handle_guide_resident(self, turn: int, args: dict) -> dict:
         activity_id = str(args.get("activity_id") or "walk_to_inspect_field").strip()
-        dest_id = str(args.get("destination_id") or "farmland_goheung_01").strip()
+        dest_id = str(args.get("destination_id") or "").strip()
         reason_en = str(args.get("reason_en") or "").strip()
         reason_ko = str(args.get("reason_ko") or "").strip()
         msg_en = str(args.get("message_to_resident_en") or "").strip()
         msg_ko = str(args.get("message_to_resident_ko") or "").strip()
 
-        plot = self.farmlands_by_id.get(dest_id) or self._primary_farmland()
-        path, dist = compute_resident_to_field_walk_path(self.resident_house, plot, self.map_data)
-        dur = round(dist / 1.25 + 6.0, 1)
-        start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("resident_person", 0.0)), 1)
-        end_s = round(start_s + dur, 1)
+        for txt in (reason_en, reason_ko, msg_en, msg_ko):
+            if contains_medical_diagnosis(txt):
+                return self.record_rejection(
+                    turn, "guide_resident_activity", args, "Do not use medical diagnostic expressions."
+                )
+
+        door = list(self.resident_house.doorPoint)
+        drv_end = list(self.resident_house.drivewayPolyline[-1])
+        mid_drv = [
+            round((door[0] + drv_end[0]) * 0.5, 2),
+            round((door[1] + drv_end[1]) * 0.5, 2),
+            round((door[2] + drv_end[2]) * 0.5, 2),
+        ]
+
+        if activity_id == "walk_to_meet_neighbor":
+            path, dist = compute_resident_to_neighbor_walk_path(
+                self.resident_house, self.neighbor_house, self.map_data
+            )
+            dur = round(dist / 1.15 + 22.0, 1)
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("resident_person", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            act_lbl = LocalizedText(
+                en="Walk along our village lane to greet and chat with my next-door neighbor",
+                ko="마을 골목길을 걸어가 옆집 이웃과 저녁 인사 나누기",
+            )
+            from_lbl = self.resident_house.name
+            to_lbl = LocalizedText(en="Next-Door Neighbor's House (Model)", ko="옆집 이웃의 집 앞 (모형)")
+            default_msg_en = "While the home robot tidies the porch, you stroll down the warm sunset lane to chat with your neighbor."
+            default_msg_ko = "가정용 로봇이 마당 짐을 정리하는 동안, 노을 진 골목으로 걸어 나가 옆집 이웃과 담소를 나눕니다."
+            summary_en = f"Resident walked to greet neighbor [{start_s}s -> {end_s}s]"
+            summary_ko = f"나의 이동: 골목길 옆집 이웃 만나기 [{start_s}초 → {end_s}초]"
+
+        elif activity_id == "shop_at_traditional_market":
+            if self.market_arrival_sec is None:
+                return self.record_rejection(
+                    turn,
+                    "guide_resident_activity",
+                    args,
+                    "Dispatch 'autonomous_car' with 'visit_market' first so the road trip to Goheung Traditional Market is scheduled before 'shop_at_traditional_market'.",
+                )
+            mkt = self.pois_by_id["poi_goheung_traditional_market"]
+            path, dist = compute_market_frontage_walk_path(self.map_data)
+            dur = 24.0
+            start_s = round(max(self.market_arrival_sec, self.actor_busy_until.get("resident_person", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            act_lbl = LocalizedText(
+                en="Step out at Goheung Traditional Market, pick fresh local produce, and board the shuttle home",
+                ko="고흥전통시장에서 내려 신선한 장거리를 고르고 무인차에 오르기",
+            )
+            from_lbl = mkt.name
+            to_lbl = mkt.name
+            default_msg_en = "You step out in front of Goheung Traditional Market, pick up fresh greens and fish, and load them into the waiting shuttle."
+            default_msg_ko = "고흥전통시장 앞에 내려 신선한 채소와 반찬거리를 고른 뒤 대기 중인 무인차에 실어 집으로 돌아옵니다."
+            summary_en = f"Resident shopped at Goheung Traditional Market [{start_s}s -> {end_s}s]"
+            summary_ko = f"나의 장보기: 고흥전통시장 방문 [{start_s}초 → {end_s}초]"
+
+        elif activity_id == "board_shuttle_for_market":
+            path = [door, drv_end]
+            dist = polyline_length_3d(path)
+            dur = round(dist / 1.2 + 5.0, 1)
+            target_t = (self.car_at_home_sec - dur) if self.car_at_home_sec is not None else self.common_clock_sec
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("resident_person", 0.0), target_t), 1)
+            end_s = round(start_s + dur, 1)
+            act_lbl = LocalizedText(
+                en="Walk from my front porch to the driveway to board the autonomous shuttle",
+                ko="현관을 나서 집 앞 진입로에서 무인차에 탑승하기",
+            )
+            from_lbl = self.resident_house.name
+            to_lbl = LocalizedText(en="Front of My Driveway", ko="내 집 진입로 앞")
+            default_msg_en = "You step out from your front porch right as the autonomous car pulls up at your driveway."
+            default_msg_ko = "집 앞 진입로에 도착한 무인차에 맞춰 가볍게 현관을 나섭니다."
+            summary_en = f"Resident walked to driveway shuttle [{start_s}s -> {end_s}s]"
+            summary_ko = f"나의 이동: 집 앞 무인차 탑승 [{start_s}초 → {end_s}초]"
+
+        elif activity_id == "check_driveway_parcel":
+            path = [door, mid_drv, door]
+            dist = polyline_length_3d(path)
+            dur = round(dist / 1.2 + 6.0, 1)
+            drone_end = self.actor_busy_until.get("delivery_drone", 0.0)
+            return_home_sec = (
+                self.actor_busy_until.get("autonomous_car", 0.0)
+                if self.market_arrival_sec is not None
+                else 0.0
+            )
+            start_s = round(
+                max(
+                    self.common_clock_sec,
+                    self.actor_busy_until.get("resident_person", 0.0),
+                    drone_end,
+                    return_home_sec,
+                ),
+                1,
+            )
+            end_s = round(start_s + dur, 1)
+            act_lbl = LocalizedText(
+                en="Step out to my driveway and pick up the drone-delivered parcel",
+                ko="마당 앞 진입로에 나가 드론이 내려놓은 생필품 상자 확인하기",
+            )
+            from_lbl = self.resident_house.name
+            to_lbl = LocalizedText(en="My Driveway Drop Spot", ko="내 집 앞 진입로")
+            default_msg_en = "You step out onto your sunlit driveway and pick up the neat parcel delivered by drone."
+            default_msg_ko = "햇살 비치는 마당 진입로로 나가 드론이 내려놓고 간 작은 생필품 상자를 받아 듭니다."
+            summary_en = f"Resident checked drone parcel [{start_s}s -> {end_s}s]"
+            summary_ko = f"나의 이동: 마당 드론 배송품 수령 [{start_s}초 → {end_s}초]"
+
+        else:
+            plot = self.farmlands_by_id.get(dest_id) or self._primary_farmland()
+            path, dist = compute_resident_to_field_walk_path(self.resident_house, plot, self.map_data)
+            dur = round(dist / 1.25 + 6.0, 1)
+            start_s = round(max(self.common_clock_sec, self.actor_busy_until.get("resident_person", 0.0)), 1)
+            end_s = round(start_s + dur, 1)
+            act_lbl = LocalizedText(
+                en="Walk from my front porch to the field edge and inspect the furrows",
+                ko="내 집 마당을 나서 밭가로 걸어가 갈아 놓은 이랑 살피기",
+            )
+            from_lbl = self.resident_house.name
+            to_lbl = plot.name
+            default_msg_en = "You walk out along the lane beside your house to inspect the freshly tilled rows."
+            default_msg_ko = "집 옆 오솔길을 따라 밭가로 나가 방금 갈아 놓은 고른 이랑을 직접 살펴봅니다."
+            summary_en = f"Resident walked to field edge [{start_s}s -> {end_s}s]"
+            summary_ko = f"나의 이동: 집 마당 → 밭가 결과 확인 [{start_s}초 → {end_s}초]"
 
         step = SimulationStep(
             stepIndex=len(self.steps) + 1,
@@ -2447,10 +2821,7 @@ class DayMomentSession:
             actorId="resident_person",
             actorLabel=LocalizedText(en="Me (New Resident)", ko="나 (고흥에 온 주민)"),
             actionId=activity_id,
-            actionLabel=LocalizedText(
-                en="Walk from my front porch to the field edge and inspect the furrows",
-                ko="내 집 마당을 나서 밭가로 걸어가 갈아 놓은 이랑 살피기",
-            ),
+            actionLabel=act_lbl,
             isSimulatedConnection=False,
             connectionBadge=None,
             assumptionBadge=None,
@@ -2460,16 +2831,16 @@ class DayMomentSession:
             durationSeconds=dur,
             distanceMeters=dist,
             costKrw=0,
-            fromLabel=self.resident_house.name,
-            toLabel=plot.name,
+            fromLabel=from_lbl,
+            toLabel=to_lbl,
             path3d=path,
             reason=LocalizedText(
-                en=sanitize_ai_text(reason_en or "Step out to the sunlit field edge and check the soil yourself."),
-                ko=sanitize_ai_text(reason_ko or "아침 햇살 속 밭가로 걸어 나가 직접 흙과 이랑 상태를 살핍니다."),
+                en=sanitize_ai_text(reason_en or "Live through the moment firsthand in the village."),
+                ko=sanitize_ai_text(reason_ko or "마을 안에서 직접 움직이며 하루를 보냅니다."),
             ),
             messageToResident=LocalizedText(
-                en=sanitize_ai_text(msg_en or "You walk out along the lane beside your house to inspect the freshly tilled rows."),
-                ko=sanitize_ai_text(msg_ko or "집 옆 오솔길을 따라 밭가로 나가 방금 갈아 놓은 고른 이랑을 직접 살펴봅니다."),
+                en=sanitize_ai_text(msg_en or default_msg_en),
+                ko=sanitize_ai_text(msg_ko or default_msg_ko),
             ),
         )
         self.steps.append(step)
@@ -2479,8 +2850,8 @@ class DayMomentSession:
             turn,
             "accepted",
             "guide_resident_activity",
-            f"Resident walked to field edge [{start_s}s -> {end_s}s]",
-            f"나의 이동: 집 마당 → 밭가 결과 확인 [{start_s}초 → {end_s}초]",
+            summary_en,
+            summary_ko,
             f"distance={dist}m, duration={dur}s, cost=0 KRW",
             linked_step_index=step.stepIndex,
         )
@@ -2555,14 +2926,35 @@ class DayMomentSession:
             incident = self.refusal_message
             closing = self.refusal_message
         else:
-            incident = self.scene_summary or LocalizedText(
-                en="Sunlight fills the lane in front of your new home in Goheung as morning field work begins.",
-                ko="새로 자리 잡은 고흥 집 앞 골목과 밭 위로 밝은 아침 햇살이 번지며 하루가 시작됩니다.",
-            )
-            closing = self.closing_message or LocalizedText(
-                en="The autonomous farm machine tilled the rows while you checked the fresh soil beside your home.",
-                ko="자율 농기계가 고르게 갈아 놓은 밭 상태를 직접 살피며 아침 일과를 마쳤습니다.",
-            )
+            if self.moment.momentId == "afternoon":
+                default_inc = LocalizedText(
+                    en="Midday sun shines over Goheung-eup as you set out for market shopping and afternoon errands.",
+                    ko="한낮의 밝은 햇살 아래 고흥전통시장 장보기와 오후 심부름이 시작됩니다.",
+                )
+                default_close = LocalizedText(
+                    en="Your autonomous market trip and doorstep drone delivery wrapped up smoothly.",
+                    ko="무인차로 고흥전통시장에 다녀오고 드론 배달까지 여유롭게 마쳤습니다.",
+                )
+            elif self.moment.momentId == "evening":
+                default_inc = LocalizedText(
+                    en="Warm sunset light settles over your village lane as evening chores and neighborly greetings begin.",
+                    ko="마을 골목길에 따뜻한 저녁노을이 내려앉으며 마당 정리와 이웃 인사가 시작됩니다.",
+                )
+                default_close = LocalizedText(
+                    en="While the home robot tidied your porch, you enjoyed a warm evening chat with your neighbor.",
+                    ko="가정용 로봇이 마당 물건을 정리하는 동안 옆집 이웃과 정겨운 저녁 인사를 나누었습니다.",
+                )
+            else:
+                default_inc = LocalizedText(
+                    en="Sunlight fills the lane in front of your new home in Goheung as morning field work begins.",
+                    ko="새로 자리 잡은 고흥 집 앞 골목과 밭 위로 밝은 아침 햇살이 번지며 하루가 시작됩니다.",
+                )
+                default_close = LocalizedText(
+                    en="The autonomous farm machine tilled the rows while you checked the fresh soil beside your home.",
+                    ko="자율 농기계가 고르게 갈아 놓은 밭 상태를 직접 살피며 아침 일과를 마쳤습니다.",
+                )
+            incident = self.scene_summary or default_inc
+            closing = self.closing_message or default_close
 
         tot_s = self.total_elapsed_seconds()
         tot_c = self.total_cost_krw()

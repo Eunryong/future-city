@@ -43,7 +43,7 @@ COPERNICUS_URL = (
 X_MIN, X_MAX = -1500.0, 1550.0
 Z_MIN, Z_MAX = -1850.0, 1950.0
 GRID_STEP_M = 50.0
-TARGET_MODEL_HOUSE_COUNT = 300
+TARGET_MODEL_HOUSE_COUNT = 320
 
 DRIVABLE_HIGHWAYS = {
     "trunk": 7.0,
@@ -983,9 +983,10 @@ def main() -> None:
     if resident_house is None:
         raise RuntimeError("Failed to place resident home")
 
-    # 7b. Expand village houses along streets up to ~300 total model houses:
-    #     First ~45 houses fill our immediate neighborhood around `home_resident_01`,
-    #     then the remaining ~255 distribute evenly across ALL streets of Goheung-eup!
+    # 7b. Expand village houses along streets up to ~320 total model houses:
+    #     - First ~42 houses fill our immediate neighborhood around `home_resident_01`
+    #     - Remaining ~278 round-robin across an 8x8 town-wide spatial grid so EVERY part of Goheung-eup
+    #       (around Market, Terminal, Hospital, Elementary/High Schools, County Office) is lively!
     all_house_edges = [
         e
         for e in road_edges
@@ -997,19 +998,34 @@ def main() -> None:
             road_nodes[e["fromNodeId"]]["x"] - (-360.0),
             road_nodes[e["fromNodeId"]]["z"] - 440.0,
         ),
-    )[:75]
+    )[:65]
     near_ids = {e["id"] for e in near_home_edges}
-    town_wide_edges = [e for e in all_house_edges if e["id"] not in near_ids]
-    # Interleave town_wide_edges across spatial quadrants so North/East/South/West all receive houses
-    town_wide_edges.sort(key=lambda e: (int(e["id"].split("_")[1]) * 37) % 997)
-    candidate_house_edges = near_home_edges + town_wide_edges
+
+    grid_buckets: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for e in all_house_edges:
+        if e["id"] in near_ids:
+            continue
+        rn = road_nodes[e["fromNodeId"]]
+        bx = min(7, max(0, int((rn["x"] - X_MIN) / ((X_MAX - X_MIN) / 8.0))))
+        bz = min(7, max(0, int((rn["z"] - Z_MIN) / ((Z_MAX - Z_MIN) / 8.0))))
+        grid_buckets[(bx, bz)].append(e)
+
+    # Round-robin across all spatial cells
+    interleaved_town_edges: list[dict[str, Any]] = []
+    bucket_keys = sorted(grid_buckets.keys())
+    max_bucket_len = max((len(v) for v in grid_buckets.values()), default=0)
+    for depth_i in range(max_bucket_len):
+        for bk in bucket_keys:
+            if depth_i < len(grid_buckets[bk]):
+                interleaved_town_edges.append(grid_buckets[bk][depth_i])
+
+    candidate_house_edges = near_home_edges + interleaved_town_edges
 
     house_counter = 1
     for edge_idx, edge in enumerate(candidate_house_edges):
         if len(houses) >= TARGET_MODEL_HOUSE_COUNT:
             break
-        # Cap immediate-pocket density at ~50 so 250+ spread town-wide
-        if edge_idx < len(near_home_edges) and len(houses) >= 50:
+        if edge_idx < len(near_home_edges) and len(houses) >= 42:
             continue
         na = road_nodes[edge["fromNodeId"]]
         nb = road_nodes[edge["toNodeId"]]
@@ -1017,12 +1033,12 @@ def main() -> None:
         elen = math.hypot(vx, vz)
         if elen < 14.0:
             continue
-        max_slots = 3 if edge_idx < len(near_home_edges) else 2
+        max_slots = 2 if edge_idx < len(near_home_edges) else 1
         num_slots = max(1, min(max_slots, int(elen // 24.0)))
         for s_idx in range(num_slots):
             if len(houses) >= TARGET_MODEL_HOUSE_COUNT:
                 break
-            t = (s_idx + 0.5) / num_slots if num_slots > 1 else 0.35
+            t = (s_idx + 0.5) / num_slots if num_slots > 1 else 0.45
             rx = round(na["x"] + vx * t, 2)
             rz = round(na["z"] + vz * t, 2)
             ry = elev_at(rx, rz)
@@ -1104,18 +1120,20 @@ def main() -> None:
         streetlights.append({"x": lx, "y": elev_at(lx, lz), "z": lz, "yawRad": yaw})
 
     trees: list[dict[str, Any]] = []
-    # Deterministic golden-angle + village cluster sampling for natural lush hillsides & yards
     rng = np.random.default_rng(20350102)
-    # Cluster 1: around resident neighborhood & farmland borders; Cluster 2: town hills & stream banks
-    for i in range(1800):
-        if len(trees) >= 420:
+    for i in range(3600):
+        if len(trees) >= 820:
             break
-        if i < 450:
+        if i < 320:
             tx = float(rng.uniform(-620.0, -160.0))
             tz = float(rng.uniform(220.0, 680.0))
+        elif i < 900:
+            # Town center, market, terminal, schools & hospital greenery
+            tx = float(rng.uniform(-450.0, 850.0))
+            tz = float(rng.uniform(-750.0, 450.0))
         else:
-            tx = float(rng.uniform(X_MIN + 80.0, X_MAX - 80.0))
-            tz = float(rng.uniform(Z_MIN + 80.0, Z_MAX - 80.0))
+            tx = float(rng.uniform(X_MIN + 70.0, X_MAX - 70.0))
+            tz = float(rng.uniform(Z_MIN + 70.0, Z_MAX - 70.0))
         tx, tz = round(tx, 2), round(tz, 2)
         if in_security_zone(tx, tz):
             continue

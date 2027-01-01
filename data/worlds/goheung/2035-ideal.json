@@ -171,6 +171,14 @@
           }
         },
         {
+          "actionId": "visit_market",
+          "essentialForDeparture": true,
+          "label": {
+            "en": "Drive along town roads to Goheung Traditional Market and return home",
+            "ko": "도로를 따라 고흥전통시장에 다녀오기"
+          }
+        },
+        {
           "actionId": "transport_to_hospital",
           "essentialForDeparture": true,
           "label": {
@@ -570,6 +578,19 @@
       }
     },
     {
+      "id": "home_model_002",
+      "kind": "neighbor_home",
+      "name": {
+        "en": "Next-Door Neighbor's House (Model)",
+        "ko": "옆집 이웃의 집 (모형)"
+      },
+      "basis": "assumption",
+      "note": {
+        "en": "Model rural house next door along our village lane where neighbors greet each other in the evening.",
+        "ko": "내 집 바로 옆 마을 골목길에 놓인 모형 시골집으로, 저녁에 이웃과 인사를 나누는 장소입니다."
+      }
+    },
+    {
       "id": "poi_goheung_general_hospital",
       "kind": "hospital",
       "name": {
@@ -628,6 +649,147 @@
             "ko": "자율 농기계가 밭을 가는 동안 오늘 심을 모종 상자를 드론으로 받는다"
           },
           "intentSummary": "Dispatch the autonomous farm machine to till the field and report status, have the delivery drone bring morning seedlings to my driveway, and guide me out to inspect the field."
+        }
+      ]
+    },
+    {
+      "momentId": "afternoon",
+      "order": 2,
+      "timeOfDay": "afternoon",
+      "localClockLabel": "12:40 PM",
+      "title": {
+        "en": "Afternoon · Getting Around & Market Trip",
+        "ko": "낮 · 이동과 장보기"
+      },
+      "prompt": {
+        "en": "Midday sun shines over Goheung-eup. You need groceries and daily supplies — how will you run your afternoon errand?",
+        "ko": "한낮 햇살이 고흥읍에 가득합니다. 장보기와 필요한 물건 구하기를 어떻게 해결할까요?"
+      },
+      "questionPlaceholder": {
+        "en": "Or ask a question (e.g., Can I go to Goheung Traditional Market without owning a car?)",
+        "ko": "또는 직접 질문해 보세요 (예: 차가 없어도 고흥전통시장에 장 보러 다녀올 수 있어?)"
+      },
+      "choices": [
+        {
+          "choiceId": "afternoon_car_market_and_drone",
+          "isDefault": true,
+          "label": {
+            "en": "Call an autonomous car to visit Goheung Traditional Market, and get small items by drone",
+            "ko": "무인차를 불러 고흥전통시장에 다녀오고, 작은 생필품은 드론으로 받는다"
+          },
+          "intentSummary": "Call an autonomous car to pick me up at home and drive along town roads to Goheung Traditional Market and back, while a delivery drone brings a small parcel of daily supplies to my driveway."
+        },
+        {
+          "choiceId": "afternoon_car_market_only",
+          "isDefault": false,
+          "label": {
+            "en": "Call an autonomous car to shop at Goheung Traditional Market and ride back home",
+            "ko": "무인차를 집 앞으로 불러 고흥전통시장에 다녀온다"
+          },
+          "intentSummary": "Call an autonomous car to come to my house, take me to Goheung Traditional Market along town roads, and bring me back home."
+        },
+        {
+          "choiceId": "afternoon_drone_parcel_only",
+          "isDefault": false,
+          "label": {
+            "en": "Stay home and receive small groceries and daily essentials by drone at my driveway",
+            "ko": "집에 머물며 필요한 작은 장거리와 생필품만 드론으로 마당 앞에 받는다"
+          },
+          "intentSummary": "Have the delivery drone fly small daily essentials to my driveway while I step out to my porch to check the delivery."
+        }
+      ]
+    },
+    {
+      "momentId": "evening",
+      "order": 3,
+      "timeOfDay": "evening",
+      "localClockLabel": "06:15 PM",
+      "title": {
+        "en": "Evening · Chores & Meeting Neighbors",
+        "ko": "저녁 · 집안일과 이웃"
+      },
+      "prompt": {
+        "en": "Warm sunset settles over the village lane. Boxes from today sit by the porch and a neighbor waves nearby.",
+        "ko": "마을 골목에 따뜻한 저녁노을이 내려앉습니다. 마당 앞 짐 정리와 이웃 인사를 어떻게 할까요?"
+      },
+      "questionPlaceholder": {
+        "en": "Or ask a question (e.g., Can the robot tidy my porch while I go talk with my neighbor?)",
+        "ko": "또는 직접 질문해 보세요 (예: 로봇이 짐을 정리하는 동안 옆집 이웃을 만나고 올 수 있어?)"
+      },
+      "choices": [
+        {
+          "choiceId": "evening_robot_tidy_and_neighbor",
+          "isDefault": true,
+          "label": {
+            "en": "Let the home robot organize the porch items while I walk out to greet my neighbor",
+            "ko": "가정용 로봇이 물건을 옮겨 정리하는 동안, 나는 골목에 나가 이웃을 만난다"
+          },
+          "intentSummary": "Have the home helper robot open the door and carry/tidy items between the driveway and porch, while I walk along our village lane to meet and chat with my next-door neighbor."
+        },
+        {
+          "choiceId": "evening_porch_open_and_neighbor",
+          "isDefault": false,
+          "label": {
+            "en": "Have the robot prep the front porch while I stroll over to chat with my neighbor",
+            "ko": "로봇에게 현관 준비를 맡기고 옆집 앞 마당으로 걸어가 이웃과 이야기를 나눈다"
+          },
+          "intentSummary": "Have the home robot open and prepare the porch while I walk to my neighbor's house along the lane."
+        },
+        {
+          "choiceId": "evening_drone_and_robot_neighbor",
+          "isDefault": false,
+          "label": {
+            "en": "Receive an evening parcel by drone, let the robot put it away, and greet my neighbor",
+            "ko": "드론으로 저녁 물품을 받고 로봇이 정리하는 동안 이웃과 저녁 인사를 나눈다"
+          },
+          "intentSummary": "Have the delivery drone drop an evening parcel at the driveway, have the home robot carry and tidy it at the porch, and walk out to greet my neighbor."
+        }
+      ]
+    },
+    {
+      "momentId": "night",
+      "order": 4,
+      "timeOfDay": "night",
+      "localClockLabel": "02:14 AM",
+      "title": {
+        "en": "Night · When Suddenly Unwell",
+        "ko": "밤 · 갑자기 아플 때"
+      },
+      "prompt": {
+        "en": "Late at night, your health watch notices a sudden body-state change while you live alone.",
+        "ko": "깊은 밤, 혼자 지내는 집에서 갑작스러운 몸 상태 변화 알림이 울립니다."
+      },
+      "questionPlaceholder": {
+        "en": "Or ask a question about night emergency assistance in 2035 Goheung",
+        "ko": "또는 2035년 고흥의 밤 시간 도움 과정에 대해 직접 물어보세요"
+      },
+      "choices": [
+        {
+          "choiceId": "goheung_2035_ideal_night_a",
+          "isDefault": true,
+          "label": {
+            "en": "Default · Can walk slowly if supported (Condition A)",
+            "ko": "기본 상황 · 부축을 받으면 걸을 수 있을 때 (상황 A)"
+          },
+          "intentSummary": "Night Condition A: Resident can walk slowly with support; calm night weather; autonomous car at town hub."
+        },
+        {
+          "choiceId": "goheung_2035_ideal_night_b",
+          "isDefault": false,
+          "label": {
+            "en": "Other Condition · Cannot stand even with support (Condition B · 119 Ambulance)",
+            "ko": "다른 상황 보기 · 부축을 받아도 일어날 수 없을 때 (상황 B · 119 구급차)"
+          },
+          "intentSummary": "Night Condition B: Resident cannot stand even with support; home robot cannot lift a person; 119 dispatches ambulance."
+        },
+        {
+          "choiceId": "goheung_2035_ideal_night_c",
+          "isDefault": false,
+          "label": {
+            "en": "Other Condition · Strong wind grounds drones & car is farther away (Condition C)",
+            "ko": "다른 상황 보기 · 강풍으로 드론이 뜰 수 없고 무인차가 먼 곳에 있을 때 (상황 C)"
+          },
+          "intentSummary": "Night Condition C: Resident can walk with support, but strong wind grounds drones and autonomous car starts from outer outpost."
         }
       ]
     }
