@@ -811,6 +811,27 @@ export class AppView {
         </section>
 
         <section class="panel-section">
+          <h2 class="section-title">${t.worldFacilitiesHeader}</h2>
+          <div class="product-list">
+            ${world.facilities
+              .map(
+                (fac) => `
+                <div class="product-row" data-testid="facility-card-${fac.id}">
+                  <div class="product-row__head">
+                    <span>${pickText(fac.name, this.locale)}</span>
+                    <span class="badge badge--${fac.basis}">${basisLabel(fac.basis, this.locale)}</span>
+                  </div>
+                  <div class="product-row__meta">
+                    <div>${pickText(fac.note, this.locale)}</div>
+                  </div>
+                </div>
+              `,
+              )
+              .join('')}
+          </div>
+        </section>
+
+        <section class="panel-section">
           <h2 class="section-title">${t.productsHeader}</h2>
           <div class="product-list">
             ${world.products

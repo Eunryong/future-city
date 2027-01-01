@@ -76,12 +76,16 @@ export async function mountSimulatorApp(
   function carryOverBefore(momentId: MomentId): { sec: number; cost: number } {
     const idx = ORDERED_MOMENTS.indexOf(momentId);
     if (idx <= 0) return { sec: 0, cost: 0 };
-    const prev = momentRuns[ORDERED_MOMENTS[idx - 1]];
-    if (!prev) return { sec: 0, cost: 0 };
-    return {
-      sec: prev.cumulativeElapsedSeconds ?? prev.totalElapsedSeconds,
-      cost: prev.cumulativeCostKrw ?? prev.totalCostKrw,
-    };
+    let sec = 0;
+    let cost = 0;
+    for (let i = 0; i < idx; i++) {
+      const m = momentRuns[ORDERED_MOMENTS[i]];
+      if (m) {
+        sec += m.totalElapsedSeconds;
+        cost += m.totalCostKrw;
+      }
+    }
+    return { sec: Math.round(sec * 10) / 10, cost };
   }
 
   function applyMomentToSceneAndView(momentId: MomentId, sim: SimulationResponse | null): void {

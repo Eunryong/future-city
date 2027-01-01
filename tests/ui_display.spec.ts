@@ -279,10 +279,17 @@ describe('Step 7 Full-Day Experience UI (Morning -> Afternoon -> Evening -> Nigh
     expect(host.querySelector('[data-testid="gantt-schedule"]')).toBeNull();
     expect(host.querySelector('[data-testid="osm-verification-table"]')).toBeNull();
 
-    // Tab 2: shows temporary human-authored notice + all 5 products from 2035-ideal.json
+    // Tab 2: shows temporary human-authored notice + facilities + all 5 products from 2035-ideal.json
     host.querySelector<HTMLButtonElement>('[data-testid="tab-tech-cost"]')!.click();
     expect(host.querySelector('[data-testid="world-temp-badge"]')!.textContent).toContain('Temporary');
+    expect(host.querySelector('[data-testid="facility-card-farmland_goheung_01"]')).not.toBeNull();
     expect(host.querySelector('[data-testid="product-card-autonomous_tractor"]')).not.toBeNull();
+
+    // Ensure no unbuilt feature buttons (other regions, other years, reality mode) appear on screen
+    const buttonTexts = Array.from(host.querySelectorAll('button')).map((b) => b.textContent || '');
+    for (const btnTxt of buttonTexts) {
+      expect(btnTxt).not.toMatch(/Hadong|Jeongseon|하동|정선|Reality Mode|현실 버전|2045/);
+    }
 
     // Tab 3: shows AI decision/rejection/re-decision log, Gantt schedule, model/date badge, and OSM table!
     host.querySelector<HTMLButtonElement>('[data-testid="tab-ai-sources"]')!.click();

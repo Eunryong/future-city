@@ -1026,6 +1026,15 @@ def test_blender_glb_assets_300_houses_farmland_bounds_world_allowlist_and_day_c
     model_bldgs = [b for b in map_data.buildings if b.isModelHouse]
     assert len(model_bldgs) == len(map_data.houses)
     assert check_houses_off_roads(map_data) == []
+
+    # Verify model houses do not overlap each other or any existing OSM building
+    for i, mb in enumerate(model_bldgs):
+        for other in map_data.buildings:
+            if mb.id == other.id:
+                continue
+            overlap_x = (mb.minX < other.maxX - 0.05) and (mb.maxX > other.minX + 0.05)
+            overlap_z = (mb.minZ < other.maxZ - 0.05) and (mb.maxZ > other.minZ + 0.05)
+            assert not (overlap_x and overlap_z), f"Model house {mb.id} overlaps building {other.id}!"
     assert len(map_data.farmlands) >= 1
     assert map_data.farmlands[0].source == "osm"
 
