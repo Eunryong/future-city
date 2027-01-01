@@ -59,6 +59,22 @@ export const MOMENT_SPOT_CAM_LABELS: Record<MomentId, { en: string; ko: string }
 export const UI_STRINGS = {
   en: {
     eyebrow: 'GOHEUNG · 2035 · LIVING A DAY IN THE FUTURE COUNTRYSIDE',
+    arrivalHeadlineByMoment: {
+      morning: 'Your first morning in Goheung, 2035 — after leaving the city.',
+      afternoon: 'Your first afternoon in Goheung, 2035 — getting around & market errands.',
+      evening: 'Your first evening in Goheung, 2035 — warm sunset along our village lane.',
+      night: 'Your first night in Goheung, 2035 — safe support even when living alone.',
+    },
+    arrivalBodyByMoment: {
+      morning:
+        'You live in a small house beside a quiet lane and field in Goheung-eup. Choose how to start your morning or ask the village AI a question.',
+      afternoon:
+        'Midday sun shines over Goheung-eup. Visit Goheung Traditional Market by autonomous shuttle or receive small daily essentials by drone.',
+      evening:
+        'Golden sunset settles over our village lane. Let the helper robot tidy your porch while you step next door to greet your neighbor.',
+      night:
+        'Late at night, your watch notices a sudden body-state shift and connects 119, hospital staff, and village assistance without diagnosing illness.',
+    },
     langToggleLabel: '한국어',
     whyPredictionBtn: 'Why this prediction?',
     closeDialogBtn: 'Close',
@@ -136,6 +152,22 @@ export const UI_STRINGS = {
   },
   ko: {
     eyebrow: '고흥 · 2035년 · 미래의 지방에서 하루 살아 보기',
+    arrivalHeadlineByMoment: {
+      morning: '도시를 떠나 2035년 고흥에 온 첫날 아침입니다.',
+      afternoon: '도시를 떠나 2035년 고흥에 온 첫날 낮입니다.',
+      evening: '도시를 떠나 2035년 고흥에 온 첫날 저녁입니다.',
+      night: '도시를 떠나 2035년 고흥에 온 첫날 밤입니다.',
+    },
+    arrivalBodyByMoment: {
+      morning:
+        '고흥읍 조용한 골목과 밭 옆의 작은 집에서 하루가 시작됩니다. 오늘 아침 할 일을 고르거나 마을 AI에게 직접 물어보세요.',
+      afternoon:
+        '맑은 한낮의 고흥읍에서 무인차를 불러 고흥전통시장에 장을 보러 가거나, 작은 생필품을 드론으로 받아 보세요.',
+      evening:
+        '따뜻한 저녁노을이 내려앉은 마을 골목에서 가정용 로봇에게 마당 정리를 맡기고 옆집 이웃과 인사를 나눕니다.',
+      night:
+        '혼자 지내는 깊은 밤 갑자기 몸 상태 변화가 생겨도, 병을 진단하지 않고 119·당직 의료진 연결과 이동을 안전하게 돕습니다.',
+    },
     langToggleLabel: 'English',
     whyPredictionBtn: '예측 이유 보기',
     closeDialogBtn: '닫기',

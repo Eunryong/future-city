@@ -137,6 +137,7 @@ a {
 /* Dark theme ONLY at Night ("어두운 화면은 밤에만 나온다") */
 .day-shell--night {
   color-scheme: dark;
+  color: var(--foreground);
   --canvas: oklch(18.5% 0.018 252);
   --card: oklch(22.5% 0.020 252);
   --foreground: oklch(93.5% 0.010 82);

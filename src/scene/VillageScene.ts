@@ -88,17 +88,17 @@ const SKY_PALETTES: Record<
     exposure: 1.03,
   },
   night: {
-    skyHex: 0x0b1320,
-    fogHex: 0x0d1726,
-    fogDensity: 0.00024,
-    hemiSky: 0x5c82bf,
-    hemiGround: 0x162438,
-    hemiIntensity: 0.95,
-    sunColor: 0xb6d8ff,
-    sunIntensity: 1.05,
-    sunPos: [-520, 860, -380],
-    terrainTint: 0x2c4058,
-    exposure: 1.0,
+    skyHex: 0x0d1728,
+    fogHex: 0x101c30,
+    fogDensity: 0.00022,
+    hemiSky: 0x7298d4,
+    hemiGround: 0x1e2f47,
+    hemiIntensity: 1.15,
+    sunColor: 0xc8e2ff,
+    sunIntensity: 1.25,
+    sunPos: [-420, 860, 420],
+    terrainTint: 0x324863,
+    exposure: 1.06,
   },
 };
 
@@ -663,9 +663,9 @@ export class VillageScene {
       this.addPin({
         id: 'primary-field',
         worldPos: new THREE.Vector3(
-          field0.minX + (field0.maxX - field0.minX) * 0.5,
-          field0.baseY + 4.8,
-          (field0.minZ + field0.maxZ) * 0.5,
+          field0.maxX - 14,
+          field0.baseY + 5.2,
+          field0.minZ + 18,
         ),
         variant: 'farmland',
         getText: (loc) => pickText(field0.name, loc),
@@ -827,18 +827,18 @@ export class VillageScene {
         // Night: Hospital arrival view when past pickup, or driveway responder arrival view
         if (this.currentClockSec >= 130) {
           this.camera.position.set(
-            this.hospitalBldgPos.x - 32,
-            this.hospitalBldgPos.y + 7.5,
-            this.hospitalBldgPos.z + 38,
+            this.hospitalBldgPos.x - 24,
+            this.hospitalBldgPos.y + 6.2,
+            this.hospitalBldgPos.z + 29,
           );
           this.controls.target.set(
-            this.hospitalBldgPos.x,
-            this.hospitalBldgPos.y + 4.2,
-            this.hospitalBldgPos.z,
+            this.hospitalBldgPos.x - 4,
+            this.hospitalBldgPos.y + 3.4,
+            this.hospitalBldgPos.z + 2,
           );
         } else {
-          this.camera.position.set(drv.x - 11.5, drv.y + 4.2, drv.z + 11.0);
-          this.controls.target.set(door.x + 1.5, door.y + 1.6, door.z);
+          this.camera.position.set(drv.x - 10.5, drv.y + 3.8, drv.z + 11.5);
+          this.controls.target.set(drv.x + 3.5, door.y + 1.4, drv.z - 1.5);
         }
       }
     } else if (preset === 'map') {

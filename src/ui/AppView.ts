@@ -1006,14 +1006,23 @@ export class AppView {
       this.shellEl.classList.toggle('day-shell--night', this.activeMomentId === 'night');
     }
 
+    const headerHeadline =
+      moment.momentId === 'morning'
+        ? pickText(world.arrivalIntro.headline, this.locale)
+        : t.arrivalHeadlineByMoment[moment.momentId];
+    const headerBody =
+      moment.momentId === 'morning'
+        ? pickText(world.arrivalIntro.body, this.locale)
+        : t.arrivalBodyByMoment[moment.momentId];
+
     const header = this.root.querySelector<HTMLElement>('#header-slot')!;
     header.innerHTML = `
       <div class="arrival-header__intro">
         <span class="eyebrow">${t.eyebrow}</span>
         <div class="arrival-title-row">
-          <h1 class="arrival-title" data-testid="arrival-headline">${pickText(world.arrivalIntro.headline, this.locale)}</h1>
+          <h1 class="arrival-title" data-testid="arrival-headline">${headerHeadline}</h1>
         </div>
-        <p class="arrival-subtitle" data-testid="arrival-body">${pickText(world.arrivalIntro.body, this.locale)}</p>
+        <p class="arrival-subtitle" data-testid="arrival-body">${headerBody}</p>
       </div>
       <div class="arrival-header__actions">
         ${
