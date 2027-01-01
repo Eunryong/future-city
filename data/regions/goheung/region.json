@@ -1,0 +1,75 @@
+{
+  "regionId": "goheung",
+  "name": {
+    "en": "Goheung (Goheung-eup)",
+    "ko": "고흥 (고흥읍)"
+  },
+  "geographyTag": {
+    "en": "Coastal & Town Basin",
+    "ko": "바다와 읍내 분지"
+  },
+  "alreadyStarted": [
+    {
+      "label": {
+        "en": "4 drone delivery hubs & 15 delivery points operating",
+        "ko": "드론 배송 거점 4곳, 배달점 15곳 운영"
+      },
+      "basis": "fact",
+      "url": "http://www.nbnnews.co.kr/news/articleView.html?idxno=1024870"
+    },
+    {
+      "label": {
+        "en": "K-UAM air taxi demonstration complex in Goheung",
+        "ko": "고흥 에어택시 실증단지 구축"
+      },
+      "basis": "fact",
+      "url": "https://v.daum.net/v/20241213083504541"
+    }
+  ],
+  "osmFacilityVerification": [
+    {
+      "category": { "en": "Hospital", "ko": "병원" },
+      "presentInOsm": true,
+      "summary": {
+        "en": "Present — Goheung General Hospital (24h Regional ER, night destination), Goheung Public Health Center (not used at night), public geriatric hospitals.",
+        "ko": "있음 — 고흥종합병원(24시간 지역응급의료기관, 밤 목적지), 고흥군보건소(밤 목적지 미사용), 공립노인·치매요양병원 등 확인"
+      }
+    },
+    {
+      "category": { "en": "School", "ko": "학교" },
+      "presentInOsm": true,
+      "summary": {
+        "en": "Present (Elem/Mid/High) — Goheung Dong Elem., Goheung Middle, Goheung Girls' Middle, Goheung High, Goheung Ind. Science High. (No university in OSM).",
+        "ko": "있음 — 고흥동초, 고흥중, 고흥여중, 고흥고, 고흥산업과학고 5곳 확인 (대학교는 자료에 없음)"
+      }
+    },
+    {
+      "category": { "en": "Terminal", "ko": "터미널" },
+      "presentInOsm": true,
+      "summary": {
+        "en": "Present (Bus) — Goheung Bus Terminal (고흥공용정류장) + local bus stops. (No rail or ferry terminal in Goheung-eup OSM).",
+        "ko": "있음 — 고흥공용정류장(시외버스터미널) 및 버스정류장 확인 (철도역·여객선터미널은 고흥읍 자료에 없음)"
+      }
+    },
+    {
+      "category": { "en": "Market", "ko": "시장" },
+      "presentInOsm": true,
+      "summary": {
+        "en": "Present as retail polygon — Goheung Traditional Market (고흥전통시장, tagged landuse=retail; 0 entries with amenity=marketplace; mart brand names excluded).",
+        "ko": "부분 있음 — 고흥전통시장(landuse=retail 구역 폴리곤 존재, 표준 amenity=marketplace 태그는 0건, 마트 상호 제외)"
+      }
+    }
+  ],
+  "monthlyLivingCostEstimateKrw": {
+    "2035": {
+      "ideal": {
+        "amountKrw": 890000,
+        "basis": "assumption",
+        "note": {
+          "en": "2035 Ideal rural monthly living cost estimate (housing, utilities, shared AI mobility & home support subscription — Assumption).",
+          "ko": "2035년 이상 버전 기준 한 달 생활비 추정치(주거·광열·공유 이동 및 돌봄 구독 포함 — 가정)"
+        }
+      }
+    }
+  }
+}
