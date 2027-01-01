@@ -293,7 +293,7 @@ export class AppView {
           </div>
         </div>
         <div class="step-item__window">
-          [${s.startSec.toFixed(1)}s → ${s.endSec.toFixed(1)}s] · ${pickText(s.actionLabel, this.locale)}
+          [${s.startSec.toFixed(1)}s → ${s.endSec.toFixed(1)}s] · ${pickText(s.actionLabel, this.locale)} · ${pickText(s.fromLabel, this.locale)} → ${pickText(s.toLabel, this.locale)}
         </div>
         <p class="step-item__speech">“${pickText(s.messageToResident, this.locale)}”</p>
         <p class="step-item__reason">${pickText(s.reason, this.locale)}</p>
