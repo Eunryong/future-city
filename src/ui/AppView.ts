@@ -1,5 +1,7 @@
 import type { components } from '../types';
 import {
+  MOMENT_SHORT_LABELS,
+  MOMENT_SPOT_CAM_LABELS,
   UI_STRINGS,
   basisLabel,
   formatClockMmSs,
@@ -7,19 +9,22 @@ import {
   formatSeconds,
   pickText,
   type Locale,
+  type MomentId,
 } from '../i18n/messages';
 import type { CameraPreset } from '../scene/VillageScene';
 
 type BootstrapResponse = components['schemas']['BootstrapResponse'];
 type SimulationResponse = components['schemas']['SimulationResponse'];
 type SimulationStep = components['schemas']['SimulationStep'];
+type DayMomentConfig = components['schemas']['DayMomentConfig'];
 
 export type InspectorTab = 'my-day' | 'tech-cost' | 'ai-sources';
 
 export interface AppViewCallbacks {
-  onSelectChoice: (choiceId: string) => Promise<void>;
-  onAskQuestion: (question: string) => Promise<void>;
-  onRunLiveGemini: () => Promise<void>;
+  onSelectMoment: (momentId: MomentId) => Promise<void>;
+  onSelectChoice: (momentId: MomentId, choiceId: string) => Promise<void>;
+  onAskQuestion: (momentId: MomentId, question: string) => Promise<void>;
+  onRunLiveGemini: (momentId: MomentId) => Promise<void>;
   onLocaleChange?: (locale: Locale) => void;
   onClockChange?: (clockSec: number) => void;
   onCameraPresetChange?: (preset: CameraPreset) => void;
@@ -28,6 +33,7 @@ export interface AppViewCallbacks {
 export class AppView {
   private readonly root: HTMLElement;
   private bootstrap: BootstrapResponse;
+  private activeMomentId: MomentId = 'morning';
   private simulation: SimulationResponse | null;
   private readonly callbacks: AppViewCallbacks;
 
@@ -41,10 +47,12 @@ export class AppView {
   private lastRenderedStepCount = -1;
   private lastRenderedFinished = false;
   private questionDraft = '';
+  private showOtherNightConditions = false;
 
   private playbackRaf = 0;
   private lastTickMs = 0;
 
+  private shellEl: HTMLElement | null = null;
   private viewportSlot: HTMLElement | null = null;
   private dialogEl: HTMLDialogElement | null = null;
 
@@ -56,6 +64,7 @@ export class AppView {
   ) {
     this.root = root;
     this.bootstrap = bootstrap;
+    this.activeMomentId = bootstrap.activeMomentId || 'morning';
     this.simulation = initialSimulation;
     this.callbacks = callbacks;
 
@@ -70,6 +79,10 @@ export class AppView {
 
   public getLocale(): Locale {
     return this.locale;
+  }
+
+  public getActiveMomentId(): MomentId {
+    return this.activeMomentId;
   }
 
   public getActiveTab(): InspectorTab {
@@ -88,8 +101,20 @@ export class AppView {
     this.updateDynamicContent();
   }
 
-  public setSimulation(sim: SimulationResponse | null, resetClock = true): void {
+  public setMomentAndSimulation(
+    momentId: MomentId,
+    sim: SimulationResponse | null,
+    resetClock = true,
+  ): void {
+    this.activeMomentId = momentId;
     this.simulation = sim;
+    if (
+      momentId === 'night' &&
+      sim?.choiceId &&
+      sim.choiceId !== 'goheung_2035_ideal_night_a'
+    ) {
+      this.showOtherNightConditions = true;
+    }
     if (resetClock) {
       this.currentClockSec = 0;
       this.lastRenderedStepCount = -1;
@@ -98,6 +123,10 @@ export class AppView {
       this.callbacks.onClockChange?.(0);
     }
     this.updateDynamicContent();
+  }
+
+  public setSimulation(sim: SimulationResponse | null, resetClock = true): void {
+    this.setMomentAndSimulation(this.activeMomentId, sim, resetClock);
   }
 
   public setBusy(busy: boolean): void {
@@ -123,6 +152,13 @@ export class AppView {
     this.renderSubtitleDeck();
   }
 
+  private getCurrentMomentConfig(): DayMomentConfig {
+    return (
+      this.bootstrap.world.moments.find((m) => m.momentId === this.activeMomentId) ||
+      this.bootstrap.world.moments[0]
+    );
+  }
+
   private isMomentFinished(): boolean {
     const sim = this.simulation;
     if (!sim || sim.refusedUnrelatedQuestion || sim.totalElapsedSeconds <= 0) return false;
@@ -137,8 +173,9 @@ export class AppView {
 
   private renderShell(): void {
     this.root.innerHTML = `
-      <div class="day-shell">
+      <div class="day-shell" id="day-shell-root">
         <header class="arrival-header" id="header-slot"></header>
+        <div class="moment-stepper" id="moment-stepper-slot"></div>
 
         <main class="day-main">
           <section class="village-stage">
@@ -164,6 +201,7 @@ export class AppView {
       </div>
     `;
 
+    this.shellEl = this.root.querySelector<HTMLElement>('#day-shell-root');
     this.viewportSlot = this.root.querySelector<HTMLElement>('#village-viewport');
     this.dialogEl = this.root.querySelector<HTMLDialogElement>('#prediction-dialog');
 
@@ -209,10 +247,11 @@ export class AppView {
     const t = UI_STRINGS[this.locale];
     const camBar = this.root.querySelector<HTMLElement>('#camera-bar-slot');
     if (!camBar) return;
+    const spotLabel = MOMENT_SPOT_CAM_LABELS[this.activeMomentId][this.locale];
     const presets: { id: CameraPreset; label: string }[] = [
       { id: 'follow', label: t.camFollow },
       { id: 'home', label: t.camHome },
-      { id: 'field', label: t.camField },
+      { id: 'field', label: spotLabel },
       { id: 'map', label: t.camMap },
     ];
     camBar.innerHTML = presets
@@ -243,15 +282,12 @@ export class AppView {
     if (sim.refusedUnrelatedQuestion && sim.refusalMessage) {
       return { actorTag: '', text: pickText(sim.refusalMessage, this.locale) };
     }
-    // Only show closingMessage AFTER the entire moment has finished!
     if (this.isMomentFinished()) {
       return { actorTag: '', text: pickText(sim.closingMessage, this.locale) };
     }
-    // At exact initial frame (t <= 0.2s), show the warm morning arrival / opening scene line
     if (this.currentClockSec <= 0.2) {
       return { actorTag: '', text: pickText(sim.incidentSummary, this.locale) };
     }
-    // Find latest active step at currentClockSec (prefer resident_action when overlapping!)
     const activeSteps = sim.steps.filter(
       (s) => this.currentClockSec >= s.startSec && this.currentClockSec <= s.endSec,
     );
@@ -376,6 +412,7 @@ export class AppView {
   private renderLivedProgressSlot(): string {
     const t = UI_STRINGS[this.locale];
     const sim = this.simulation;
+    const { world } = this.bootstrap;
     if (!sim) return '';
 
     if (sim.refusedUnrelatedQuestion && sim.refusalMessage) {
@@ -391,7 +428,19 @@ export class AppView {
     this.lastRenderedStepCount = visibleSteps.length;
     this.lastRenderedFinished = finished;
 
+    const nextMap: Partial<Record<MomentId, MomentId>> = {
+      morning: 'afternoon',
+      afternoon: 'evening',
+      evening: 'night',
+    };
+    const nextMomentId = nextMap[this.activeMomentId];
+
     return `
+      ${
+        this.activeMomentId === 'night'
+          ? `<div style="font-size:12px;color:var(--muted-foreground);">${t.noDiagnosisNotice}</div>`
+          : ''
+      }
       <div class="panel-section">
         <h2 class="section-title">${t.happeningNowHeader}</h2>
         <div class="step-list" data-testid="lived-steps-list">
@@ -420,16 +469,92 @@ export class AppView {
                      data-raw-krw="${sim.totalCostKrw}"
                    >${formatKrw(sim.totalCostKrw, this.locale)}</div>
                  </div>
+                 <div class="metric-box">
+                   <div class="metric-box__label">${t.cumulativeElapsedLabel}</div>
+                   <div
+                     class="metric-box__value"
+                     data-testid="cumulative-elapsed-seconds"
+                     data-raw-seconds="${sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds}"
+                   >${formatSeconds(sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds, this.locale)}</div>
+                 </div>
+                 <div class="metric-box">
+                   <div class="metric-box__label">${t.cumulativeCostLabel}</div>
+                   <div
+                     class="metric-box__value"
+                     data-testid="cumulative-cost-krw"
+                     data-raw-krw="${sim.cumulativeCostKrw ?? sim.totalCostKrw}"
+                   >${formatKrw(sim.cumulativeCostKrw ?? sim.totalCostKrw, this.locale)}</div>
+                 </div>
                </div>
                <p style="margin:4px 0 0;font-size:13px;color:var(--accent-strong);font-weight:500;" data-testid="closing-message">
                  ${pickText(sim.closingMessage, this.locale)}
                </p>
+               ${
+                 nextMomentId
+                   ? `<button
+                        type="button"
+                        class="btn btn--primary"
+                        style="width:100%;margin-top:6px;"
+                        data-next-moment="${nextMomentId}"
+                        data-testid="next-moment-btn"
+                        ${this.isBusy ? 'disabled' : ''}
+                      >${t.nextMomentBtn[this.activeMomentId as 'morning' | 'afternoon' | 'evening']}</button>`
+                   : `<div class="day-complete-box" data-testid="day-complete-card">
+                        <h3 style="margin:0;font-size:13.5px;font-weight:600;color:var(--foreground);">
+                          ${t.dayCompleteHeader}
+                        </h3>
+                        <div class="summary-metrics">
+                          <div class="metric-box">
+                            <div class="metric-box__label">${t.fullDayTimeLabel}</div>
+                            <div
+                              class="metric-box__value"
+                              data-testid="full-day-total-seconds"
+                              data-raw-seconds="${sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds}"
+                            >${formatSeconds(sim.cumulativeElapsedSeconds ?? sim.totalElapsedSeconds, this.locale)}</div>
+                          </div>
+                          <div class="metric-box">
+                            <div class="metric-box__label">${t.fullDayCostLabel}</div>
+                            <div
+                              class="metric-box__value"
+                              data-testid="full-day-total-cost-krw"
+                              data-raw-krw="${sim.cumulativeCostKrw ?? sim.totalCostKrw}"
+                            >${formatKrw(sim.cumulativeCostKrw ?? sim.totalCostKrw, this.locale)}</div>
+                          </div>
+                        </div>
+                        <div class="metric-box">
+                          <div class="metric-box__label">${t.monthlyLivingLabel}</div>
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:2px;">
+                            <span
+                              class="metric-box__value"
+                              style="margin:0;"
+                              data-testid="full-day-monthly-living-krw"
+                              data-raw-krw="${world.monthlyLivingCost.amountKrw}"
+                            >${formatKrw(world.monthlyLivingCost.amountKrw, this.locale)}</span>
+                            <span class="badge badge--${world.monthlyLivingCost.basis}">
+                              ${basisLabel(world.monthlyLivingCost.basis, this.locale)}
+                            </span>
+                          </div>
+                          <p style="margin:4px 0 0;font-size:11.5px;color:var(--muted-foreground);">
+                            ${pickText(world.monthlyLivingCost.note, this.locale)}
+                          </p>
+                        </div>
+                      </div>`
+               }
              </div>`
           : `<div class="step-item" style="font-size:12.5px;color:var(--muted-foreground);" data-testid="moment-unfolding-note">
-               ${t.unfoldingNotice}
+               ${t.unfoldingByMoment[this.activeMomentId]}
              </div>`
       }
     `;
+  }
+
+  private bindLivedProgressActions(): void {
+    const slot = this.root.querySelector<HTMLElement>('#lived-progress-slot');
+    if (!slot) return;
+    slot.querySelector<HTMLButtonElement>('[data-next-moment]')?.addEventListener('click', (e) => {
+      const target = (e.currentTarget as HTMLButtonElement).dataset.nextMoment as MomentId;
+      if (target) void this.callbacks.onSelectMoment(target);
+    });
   }
 
   private renderChronologicalAiLog(sim: SimulationResponse): string {
@@ -497,37 +622,99 @@ export class AppView {
     return cards.join('');
   }
 
+  private renderChoicesMarkup(moment: DayMomentConfig, activeChoiceId: string | undefined): string {
+    const t = UI_STRINGS[this.locale];
+    const sim = this.simulation;
+
+    if (moment.momentId === 'night') {
+      const defaultChoice = moment.choices.find((c) => c.isDefault) || moment.choices[0];
+      const otherChoices = moment.choices.filter((c) => c.choiceId !== defaultChoice.choiceId);
+      return `
+        <div class="choice-list">
+          <button
+            type="button"
+            class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === defaultChoice.choiceId ? 'btn--active' : ''}"
+            data-choice-id="${defaultChoice.choiceId}"
+            data-testid="choice-btn-${defaultChoice.choiceId}"
+            ${this.isBusy ? 'disabled' : ''}
+          >
+            ${pickText(defaultChoice.label, this.locale)}
+          </button>
+
+          <button
+            type="button"
+            class="btn"
+            style="align-self:flex-start;"
+            id="btn-toggle-other-conditions"
+            data-testid="toggle-other-conditions-btn"
+            ${this.isBusy ? 'disabled' : ''}
+          >
+            ${this.showOtherNightConditions ? t.otherConditionsToggleHide : t.otherConditionsToggleShow}
+          </button>
+
+          ${
+            this.showOtherNightConditions
+              ? otherChoices
+                  .map(
+                    (ch) => `
+                    <button
+                      type="button"
+                      class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === ch.choiceId ? 'btn--active' : ''}"
+                      data-choice-id="${ch.choiceId}"
+                      data-testid="choice-btn-${ch.choiceId}"
+                      ${this.isBusy ? 'disabled' : ''}
+                    >
+                      ${pickText(ch.label, this.locale)}
+                    </button>
+                  `,
+                  )
+                  .join('')
+              : ''
+          }
+        </div>
+      `;
+    }
+
+    return `
+      <div class="choice-list">
+        ${moment.choices
+          .map(
+            (ch) => `
+            <button
+              type="button"
+              class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === ch.choiceId ? 'btn--active' : ''}"
+              data-choice-id="${ch.choiceId}"
+              data-testid="choice-btn-${ch.choiceId}"
+              ${this.isBusy ? 'disabled' : ''}
+            >
+              ${pickText(ch.label, this.locale)}
+            </button>
+          `,
+          )
+          .join('')}
+      </div>
+    `;
+  }
+
   private renderTabBody(): void {
     const t = UI_STRINGS[this.locale];
     const { world, region } = this.bootstrap;
     const sim = this.simulation;
-    const moment = world.moments[0];
+    const moment = this.getCurrentMomentConfig();
     const body = this.root.querySelector<HTMLElement>('#tab-body-slot');
     if (!body) return;
 
     if (this.activeTab === 'my-day') {
-      const activeChoiceId = sim?.choiceId || moment.choices.find((c) => c.isDefault)?.choiceId;
+      const activeChoiceId =
+        sim?.choiceId ||
+        (moment.momentId === 'night' ? sim?.scenarioId : undefined) ||
+        moment.choices.find((c) => c.isDefault)?.choiceId;
+
       body.innerHTML = `
         <section class="panel-section">
-          <h2 class="section-title">${t.chooseActionLabel}</h2>
+          <h2 class="section-title">${t.chooseActionByMoment[moment.momentId]}</h2>
           <p style="margin:0;font-size:13px;color:var(--muted-foreground);">${pickText(moment.prompt, this.locale)}</p>
-          <div class="choice-list">
-            ${moment.choices
-              .map(
-                (ch) => `
-                <button
-                  type="button"
-                  class="btn choice-btn ${!sim?.userQuestion && activeChoiceId === ch.choiceId ? 'btn--active' : ''}"
-                  data-choice-id="${ch.choiceId}"
-                  data-testid="choice-btn-${ch.choiceId}"
-                  ${this.isBusy ? 'disabled' : ''}
-                >
-                  ${pickText(ch.label, this.locale)}
-                </button>
-              `,
-              )
-              .join('')}
-          </div>
+          ${this.renderChoicesMarkup(moment, activeChoiceId)}
 
           <label class="section-title" for="question-input-el" style="margin-top:6px;">${t.askQuestionLabel}</label>
           <form class="question-form" id="question-form-el">
@@ -555,10 +742,15 @@ export class AppView {
         <div id="lived-progress-slot">${this.renderLivedProgressSlot()}</div>
       `;
 
+      body.querySelector('#btn-toggle-other-conditions')?.addEventListener('click', () => {
+        this.showOtherNightConditions = !this.showOtherNightConditions;
+        this.renderTabBody();
+      });
+
       body.querySelectorAll<HTMLButtonElement>('[data-choice-id]').forEach((btn) => {
         btn.addEventListener('click', () => {
           const cid = btn.dataset.choiceId;
-          if (cid) void this.callbacks.onSelectChoice(cid);
+          if (cid) void this.callbacks.onSelectChoice(this.activeMomentId, cid);
         });
       });
 
@@ -571,11 +763,12 @@ export class AppView {
         const q = (qInput?.value || '').trim();
         if (!q) return;
         this.questionDraft = '';
-        void this.callbacks.onAskQuestion(q);
+        void this.callbacks.onAskQuestion(this.activeMomentId, q);
       });
       body.querySelector('#btn-run-live-gemini')?.addEventListener('click', () => {
-        void this.callbacks.onRunLiveGemini();
+        void this.callbacks.onRunLiveGemini(this.activeMomentId);
       });
+      this.bindLivedProgressActions();
       return;
     }
 
@@ -751,12 +944,68 @@ export class AppView {
     `;
   }
 
+  private renderMomentStepper(): void {
+    const stepper = this.root.querySelector<HTMLElement>('#moment-stepper-slot');
+    if (!stepper) return;
+    const { world } = this.bootstrap;
+    const sim = this.simulation;
+
+    const carrySec = sim?.carryOverElapsedSeconds ?? 0;
+    const carryCost = sim?.carryOverCostKrw ?? 0;
+    const showCarry = carrySec > 0 || carryCost > 0;
+
+    stepper.innerHTML = `
+      <div class="moment-stepper__pills" role="navigation" aria-label="Moments of the day">
+        ${world.moments
+          .map((m) => {
+            const active = m.momentId === this.activeMomentId;
+            return `
+              <button
+                type="button"
+                class="btn moment-step-btn ${active ? 'btn--active' : ''}"
+                data-moment-btn="${m.momentId}"
+                data-testid="moment-step-${m.momentId}"
+                ${this.isBusy ? 'disabled' : ''}
+              >
+                ${MOMENT_SHORT_LABELS[m.momentId][this.locale]} · ${m.localClockLabel}
+              </button>
+            `;
+          })
+          .join('')}
+      </div>
+      ${
+        showCarry
+          ? `<div class="moment-stepper__cumulative" data-testid="carry-over-readout">
+               ${
+                 this.locale === 'ko'
+                   ? `이전 순간까지 누적: ${formatSeconds(carrySec, 'ko')} · ${formatKrw(carryCost, 'ko')}`
+                   : `Carried over today: ${formatSeconds(carrySec, 'en')} · ${formatKrw(carryCost, 'en')}`
+               }
+             </div>`
+          : ''
+      }
+    `;
+
+    stepper.querySelectorAll<HTMLButtonElement>('[data-moment-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mid = btn.dataset.momentBtn as MomentId;
+        if (mid && mid !== this.activeMomentId) {
+          void this.callbacks.onSelectMoment(mid);
+        }
+      });
+    });
+  }
+
   private updateDynamicContent(): void {
     const t = UI_STRINGS[this.locale];
     const { world, map } = this.bootstrap;
-    const moment = world.moments[0];
+    const moment = this.getCurrentMomentConfig();
 
-    // 1. Top Arrival Header ("내가 누구이고 어디에 있는지 한두 문장으로 알려 줘")
+    // Toggle nocturnal UI theme ONLY at Night ("어두운 화면은 밤에만 나온다")
+    if (this.shellEl) {
+      this.shellEl.classList.toggle('day-shell--night', this.activeMomentId === 'night');
+    }
+
     const header = this.root.querySelector<HTMLElement>('#header-slot')!;
     header.innerHTML = `
       <div class="arrival-header__intro">
@@ -785,18 +1034,17 @@ export class AppView {
       this.setLocale(this.locale === 'en' ? 'ko' : 'en');
     });
 
-    // 2. Camera Bar, Moment Pill, and Map Legend
+    this.renderMomentStepper();
     this.renderCameraBar();
+
     const momentPill = this.root.querySelector<HTMLElement>('#moment-pill-slot')!;
     momentPill.textContent = `${moment.localClockLabel} · ${pickText(moment.title, this.locale)}`;
 
     const legendSlot = this.root.querySelector<HTMLElement>('#map-legend-slot')!;
     legendSlot.innerHTML = `<span data-testid="house-model-legend">${t.houseLegendBadge}</span>`;
 
-    // 3. Subtitle + Thin Playback Bar
     this.renderSubtitleDeck();
 
-    // 4. 3-Tab Strip & Active Tab Body
     const tabStrip = this.root.querySelector<HTMLElement>('#tab-strip-slot')!;
     const tabs: { id: InspectorTab; label: string }[] = [
       { id: 'my-day', label: t.tabMyDay },
@@ -825,7 +1073,6 @@ export class AppView {
 
     this.renderTabBody();
 
-    // 5. Attribution Footer
     const footer = this.root.querySelector<HTMLElement>('#footer-slot')!;
     footer.innerHTML = `
       <div data-testid="map-attributions">
@@ -838,7 +1085,6 @@ export class AppView {
       <div>${t.securityClearedNote}</div>
     `;
 
-    // 6. Prediction Rationale Dialog
     const dlgBody = this.root.querySelector<HTMLElement>('#prediction-dialog-body')!;
     dlgBody.innerHTML = `
       <h1 id="prediction-dialog-title">${pickText(world.predictionReasons.headline, this.locale)}</h1>
@@ -857,7 +1103,6 @@ export class AppView {
     const sim = this.simulation;
     if (!sim) return;
 
-    // Update subtitle & clock bar smoothly
     const subEl = this.root.querySelector<HTMLElement>('#live-subtitle-el');
     if (subEl) {
       const sub = this.computeCurrentSubtitle();
@@ -874,7 +1119,6 @@ export class AppView {
       slider.value = String(this.currentClockSec);
     }
 
-    // Re-render #lived-progress-slot ONLY when a new step starts or the moment finishes!
     if (this.activeTab === 'my-day') {
       const revCount = this.revealedSteps().length;
       const fin = this.isMomentFinished();
@@ -882,6 +1126,7 @@ export class AppView {
         const slot = this.root.querySelector<HTMLElement>('#lived-progress-slot');
         if (slot) {
           slot.innerHTML = this.renderLivedProgressSlot();
+          this.bindLivedProgressActions();
         }
       }
     }
