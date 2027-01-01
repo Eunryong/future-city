@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import type { components } from '../types';
 import { pickText, type Locale } from '../i18n/messages';
+import {
+  instantiatePrototypeMesh,
+  loadAllVillageModels,
+  type LoadedMeshPrototype,
+  type ModelKey,
+} from './AssetLoader';
 import { ProductActorsGroup } from './ProductActors';
 
 type BootstrapResponse = components['schemas']['BootstrapResponse'];
@@ -12,10 +18,82 @@ interface PinEntry {
   el: HTMLElement;
   getText: (locale: Locale) => string;
   getBadge?: (locale: Locale) => string;
-  variant: 'hospital' | 'facility' | 'resident' | 'model';
+  variant: 'hospital' | 'facility' | 'resident' | 'farmland' | 'model';
+  showInCloseView: boolean;
 }
 
-export type CameraPreset = 'overview' | 'resident' | 'hospital' | 'follow';
+export type CameraPreset = 'follow' | 'home' | 'field' | 'map';
+export type SceneTimeOfDay = 'morning' | 'afternoon' | 'evening' | 'night';
+
+const SKY_PALETTES: Record<
+  SceneTimeOfDay,
+  {
+    skyHex: number;
+    fogHex: number;
+    fogDensity: number;
+    hemiSky: number;
+    hemiGround: number;
+    hemiIntensity: number;
+    sunColor: number;
+    sunIntensity: number;
+    sunPos: [number, number, number];
+    terrainTint: number;
+    exposure: number;
+  }
+> = {
+  morning: {
+    skyHex: 0xdcecf7,
+    fogHex: 0xe7efe7,
+    fogDensity: 0.00016,
+    hemiSky: 0xfff8eb,
+    hemiGround: 0x7c9666,
+    hemiIntensity: 1.35,
+    sunColor: 0xfff0cc,
+    sunIntensity: 1.85,
+    sunPos: [620, 520, 280],
+    terrainTint: 0xffffff,
+    exposure: 1.06,
+  },
+  afternoon: {
+    skyHex: 0xcbe4f8,
+    fogHex: 0xe2eef6,
+    fogDensity: 0.00014,
+    hemiSky: 0xffffff,
+    hemiGround: 0x769262,
+    hemiIntensity: 1.4,
+    sunColor: 0xfffaf0,
+    sunIntensity: 1.95,
+    sunPos: [220, 880, 180],
+    terrainTint: 0xffffff,
+    exposure: 1.08,
+  },
+  evening: {
+    skyHex: 0xf0c9a8,
+    fogHex: 0xebd2bc,
+    fogDensity: 0.00018,
+    hemiSky: 0xffdfc2,
+    hemiGround: 0x6e7858,
+    hemiIntensity: 1.18,
+    sunColor: 0xffb36b,
+    sunIntensity: 1.65,
+    sunPos: [-680, 310, 320],
+    terrainTint: 0xf7e4d0,
+    exposure: 1.02,
+  },
+  night: {
+    skyHex: 0x0b1320,
+    fogHex: 0x0d1726,
+    fogDensity: 0.00026,
+    hemiSky: 0x4f74b0,
+    hemiGround: 0x121f30,
+    hemiIntensity: 0.85,
+    sunColor: 0xaad0ff,
+    sunIntensity: 0.95,
+    sunPos: [-520, 860, -380],
+    terrainTint: 0x26384d,
+    exposure: 0.96,
+  },
+};
 
 export class VillageScene {
   private readonly container: HTMLElement;
@@ -24,38 +102,46 @@ export class VillageScene {
   private readonly scene: THREE.Scene;
   private readonly camera: THREE.PerspectiveCamera;
   private readonly controls: OrbitControls;
-  private readonly actors: ProductActorsGroup;
   private readonly pins: PinEntry[] = [];
 
-  private residentDoorPivot: THREE.Group | null = null;
-  private doorOpenedAfterSec: number | null = null;
+  private readonly bootstrap: BootstrapResponse;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private readonly sunLight: THREE.DirectionalLight;
+  private terrainMat: THREE.MeshStandardMaterial | null = null;
+  private nightStars: THREE.Points | null = null;
+  private actors: ProductActorsGroup | null = null;
 
   private locale: Locale = 'en';
-  private cameraPreset: CameraPreset = 'overview';
+  private timeOfDay: SceneTimeOfDay = 'morning';
+  private cameraPreset: CameraPreset = 'follow';
   private currentClockSec = 0;
+  private pendingSteps: SimulationStep[] = [];
   private animId = 0;
   private startPerfMs = performance.now();
 
-  private readonly residentFocusPos = new THREE.Vector3();
-  private readonly hospitalFocusPos = new THREE.Vector3();
+  private readonly residentDoorPos = new THREE.Vector3();
+  private readonly residentDriveEndPos = new THREE.Vector3();
+  private readonly fieldInspectPos = new THREE.Vector3();
+  private readonly fieldCenterPos = new THREE.Vector3();
+
+  // Stats exposed for verification
+  public instancedHouseCount = 0;
+  public instancedTreeCount = 0;
 
   constructor(container: HTMLElement, bootstrap: BootstrapResponse, initialLocale: Locale) {
     this.container = container;
+    this.bootstrap = bootstrap;
     this.locale = initialLocale;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x070c15);
-    this.scene.fog = new THREE.FogExp2(0x080f1c, 0.00028);
+    const w = Math.max(320, container.clientWidth || 980);
+    const h = Math.max(260, container.clientHeight || 620);
 
-    const w = Math.max(320, container.clientWidth || 960);
-    const h = Math.max(240, container.clientHeight || 600);
-
-    this.camera = new THREE.PerspectiveCamera(46, w / h, 2, 9500);
+    this.camera = new THREE.PerspectiveCamera(48, w / h, 0.6, 9000);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     this.renderer.setSize(w, h);
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
     container.appendChild(this.renderer.domElement);
 
     this.labelLayer = document.createElement('div');
@@ -64,61 +150,115 @@ export class VillageScene {
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.controls.dampingFactor = 0.07;
-    this.controls.maxPolarAngle = Math.PI * 0.47;
-    this.controls.minDistance = 35;
-    this.controls.maxDistance = 3400;
+    this.controls.dampingFactor = 0.08;
+    this.controls.maxPolarAngle = Math.PI * 0.485;
+    this.controls.minDistance = 4;
+    this.controls.maxDistance = 3200;
 
-    // Night illumination (moonlight + ambient sky hemisphere, no contour lines)
-    const hemi = new THREE.HemisphereLight(0x527bbd, 0x101c2e, 1.35);
-    this.scene.add(hemi);
-    const moon = new THREE.DirectionalLight(0xaad0ff, 1.28);
-    moon.position.set(-650, 1100, -450);
-    this.scene.add(moon);
+    this.hemiLight = new THREE.HemisphereLight(0xfff8eb, 0x7c9666, 1.35);
+    this.sunLight = new THREE.DirectionalLight(0xfff0cc, 1.85);
+    this.scene.add(this.hemiLight, this.sunLight);
+
+    const resHouse = bootstrap.map.houses.find((hs) => hs.isResidentHome) || bootstrap.map.houses[0];
+    const dPt = resHouse.doorPoint;
+    const drvEnd = resHouse.drivewayPolyline[resHouse.drivewayPolyline.length - 1];
+    this.residentDoorPos.set(dPt[0], dPt[1], dPt[2]);
+    this.residentDriveEndPos.set(drvEnd[0], drvEnd[1], drvEnd[2]);
+
+    const primaryField = (bootstrap.map.farmlands ?? [])[0];
+    if (primaryField) {
+      this.fieldInspectPos.set(
+        primaryField.inspectionPoint[0],
+        primaryField.inspectionPoint[1],
+        primaryField.inspectionPoint[2],
+      );
+      this.fieldCenterPos.set(
+        (primaryField.minX + primaryField.maxX) * 0.5,
+        primaryField.baseY,
+        (primaryField.minZ + primaryField.maxZ) * 0.5,
+      );
+    } else {
+      this.fieldInspectPos.set(dPt[0] + 18, dPt[1], dPt[2]);
+      this.fieldCenterPos.set(dPt[0] + 45, dPt[1], dPt[2]);
+    }
 
     this.buildNightSkyStars();
     this.buildCopernicusTerrain(bootstrap.terrain);
     this.buildWaterways(bootstrap.map);
-    this.buildOsmRoads(bootstrap.map);
-    this.buildBuildingsAndModelHouses(bootstrap);
+    this.buildFarmlands(bootstrap.map);
+    this.buildOsmRoadsAndDriveways(bootstrap.map);
+    this.registerLandmarkPins(bootstrap);
 
-    const residentHouse = bootstrap.map.houses.find((hs) => hs.isResidentHome) || bootstrap.map.houses[0];
-    const hospitalPoi =
-      bootstrap.map.pois.find((p) => p.id === bootstrap.scenario.hubs.nightHospitalPoiId) || bootstrap.map.pois[0];
-    const standbyPoi =
-      bootstrap.map.pois.find((p) => p.id === bootstrap.scenario.hubs.autonomousCarStandbyPoiId) || hospitalPoi;
-
-    this.residentFocusPos.set(
-      residentHouse.interiorPoint[0],
-      residentHouse.interiorPoint[1],
-      residentHouse.interiorPoint[2],
-    );
-    this.hospitalFocusPos.set(hospitalPoi.x, hospitalPoi.y, hospitalPoi.z);
-
-    this.actors = new ProductActorsGroup(residentHouse, standbyPoi, hospitalPoi);
-    this.scene.add(this.actors.root);
-
-    this.setCameraPreset('overview');
+    this.setTimeOfDay('morning');
+    this.setCameraPreset('follow', true);
     this.refreshPinLabels();
 
     window.addEventListener('resize', this.handleResize);
     this.animate();
   }
 
+  public async loadModelsAndPopulate(): Promise<void> {
+    const models = await loadAllVillageModels('/models');
+    this.buildInstancedVillageAndFacilities(this.bootstrap, models);
+
+    const resHouse = this.bootstrap.map.houses.find((hs) => hs.isResidentHome) || this.bootstrap.map.houses[0];
+    const primaryField = (this.bootstrap.map.farmlands ?? [])[0] ?? null;
+    const hospitalPoi =
+      this.bootstrap.map.pois.find((p) => p.id === this.bootstrap.scenario.hubs.nightHospitalPoiId) ||
+      this.bootstrap.map.pois[0];
+    const standbyPoi =
+      this.bootstrap.map.pois.find((p) => p.id === this.bootstrap.scenario.hubs.autonomousCarStandbyPoiId) ||
+      hospitalPoi;
+
+    this.actors = new ProductActorsGroup(resHouse, primaryField, standbyPoi, hospitalPoi, models);
+    this.actors.setTimeOfDay(this.timeOfDay);
+    this.actors.setSteps(this.pendingSteps);
+    this.actors.updateAtClock(this.currentClockSec, 0);
+    this.scene.add(this.actors.root);
+
+    this.setCameraPreset(this.cameraPreset, true);
+    this.renderer.render(this.scene, this.camera);
+    this.updatePinProjections();
+  }
+
+  public setTimeOfDay(tod: SceneTimeOfDay): void {
+    this.timeOfDay = tod;
+    const pal = SKY_PALETTES[tod];
+    this.scene.background = new THREE.Color(pal.skyHex);
+    this.scene.fog = new THREE.FogExp2(pal.fogHex, pal.fogDensity);
+    this.hemiLight.color.setHex(pal.hemiSky);
+    this.hemiLight.groundColor.setHex(pal.hemiGround);
+    this.hemiLight.intensity = pal.hemiIntensity;
+    this.sunLight.color.setHex(pal.sunColor);
+    this.sunLight.intensity = pal.sunIntensity;
+    this.sunLight.position.set(pal.sunPos[0], pal.sunPos[1], pal.sunPos[2]);
+    this.renderer.toneMappingExposure = pal.exposure;
+
+    if (this.terrainMat) {
+      this.terrainMat.color.setHex(pal.terrainTint);
+    }
+    if (this.nightStars) {
+      this.nightStars.visible = tod === 'night';
+    }
+    this.actors?.setTimeOfDay(tod);
+  }
+
   private buildNightSkyStars(): void {
-    const count = 420;
+    const count = 360;
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       const theta = (i * 2.39996) % (Math.PI * 2);
-      const radius = 2600 + (i % 7) * 240;
+      const radius = 2500 + (i % 7) * 230;
       positions[i * 3] = Math.cos(theta) * radius;
-      positions[i * 3 + 1] = 480 + ((i * 37) % 950);
+      positions[i * 3 + 1] = 480 + ((i * 37) % 920);
       positions[i * 3 + 2] = Math.sin(theta) * radius;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-    const mat = new THREE.PointsMaterial({ color: 0xbdd6f7, size: 4.5, sizeAttenuation: true });
-    this.scene.add(new THREE.Points(geo, mat));
+    const mat = new THREE.PointsMaterial({ color: 0xcbe0fa, size: 4.2, sizeAttenuation: true });
+    this.nightStars = new THREE.Points(geo, mat);
+    this.nightStars.visible = false;
+    this.scene.add(this.nightStars);
   }
 
   private buildCopernicusTerrain(terrain: BootstrapResponse['terrain']): void {
@@ -129,9 +269,10 @@ export class VillageScene {
 
     const pos = geo.attributes.position;
     const colors = new Float32Array(pos.count * 3);
-    const lowCol = new THREE.Color(0x0f1c2e);
-    const midCol = new THREE.Color(0x182c45);
-    const highCol = new THREE.Color(0x274261);
+    // Warm sunlit Korean rural basin colors (meadow green -> hillside sage -> forested ridge)
+    const valleyCol = new THREE.Color(0x98b578);
+    const slopeCol = new THREE.Color(0x789860);
+    const ridgeCol = new THREE.Color(0x5b7c50);
 
     for (let r = 0; r < terrain.rows; r++) {
       for (let c = 0; c < terrain.cols; c++) {
@@ -141,8 +282,9 @@ export class VillageScene {
         pos.setY(idx, h);
         pos.setZ(idx, terrain.bounds.minZ + r * terrain.gridStepMeters);
 
-        const t = Math.min(1, h / 140);
-        const col = t < 0.45 ? lowCol.clone().lerp(midCol, t / 0.45) : midCol.clone().lerp(highCol, (t - 0.45) / 0.55);
+        const t = Math.min(1, h / 135);
+        const col =
+          t < 0.4 ? valleyCol.clone().lerp(slopeCol, t / 0.4) : slopeCol.clone().lerp(ridgeCol, (t - 0.4) / 0.6);
         colors[idx * 3] = col.r;
         colors[idx * 3 + 1] = col.g;
         colors[idx * 3 + 2] = col.b;
@@ -151,16 +293,16 @@ export class VillageScene {
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
     geo.computeVertexNormals();
 
-    const mat = new THREE.MeshStandardMaterial({
+    this.terrainMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
       roughness: 0.94,
-      metalness: 0.04,
+      metalness: 0.02,
     });
-    this.scene.add(new THREE.Mesh(geo, mat));
+    this.scene.add(new THREE.Mesh(geo, this.terrainMat));
   }
 
   private buildWaterways(mapData: BootstrapResponse['map']): void {
-    const mat = new THREE.LineBasicMaterial({ color: 0x1b456b, transparent: true, opacity: 0.75 });
+    const mat = new THREE.LineBasicMaterial({ color: 0x6ba7c2, transparent: true, opacity: 0.85 });
     for (const ww of mapData.waterways) {
       if (ww.points.length < 2) continue;
       const pts = ww.points.map((p) => new THREE.Vector3(p[0], p[1] + 0.25, p[2]));
@@ -169,13 +311,82 @@ export class VillageScene {
     }
   }
 
-  private buildOsmRoads(mapData: BootstrapResponse['map']): void {
+  private buildFarmlands(mapData: BootstrapResponse['map']): void {
+    const soilMat = new THREE.MeshStandardMaterial({
+      color: 0x8c6b4a,
+      roughness: 0.92,
+      metalness: 0.02,
+      side: THREE.DoubleSide,
+    });
+    const ridgeDarkMat = new THREE.MeshStandardMaterial({
+      color: 0x735538,
+      roughness: 0.95,
+    });
+    const sproutMat = new THREE.MeshStandardMaterial({
+      color: 0x79a453,
+      roughness: 0.88,
+    });
+
+    const farmlands = mapData.farmlands ?? [];
+    for (let pIdx = 0; pIdx < farmlands.length; pIdx++) {
+      const plot = farmlands[pIdx];
+      const poly = plot.polygon;
+      if (poly.length < 4) continue;
+
+      // Quad surface lifted +0.18m cleanly over terrain
+      const p0 = poly[0];
+      const p1 = poly[1];
+      const p2 = poly[2];
+      const p3 = poly[3];
+      const lift = 0.18;
+      const quadGeo = new THREE.BufferGeometry();
+      quadGeo.setAttribute(
+        'position',
+        new THREE.Float32BufferAttribute(
+          [
+            p0[0], p0[1] + lift, p0[2],
+            p1[0], p1[1] + lift, p1[2],
+            p2[0], p2[1] + lift, p2[2],
+            p0[0], p0[1] + lift, p0[2],
+            p2[0], p2[1] + lift, p2[2],
+            p3[0], p3[1] + lift, p3[2],
+          ],
+          3,
+        ),
+      );
+      quadGeo.computeVertexNormals();
+      this.scene.add(new THREE.Mesh(quadGeo, soilMat));
+
+      // Raised furrow strips (`이랑`) strictly inside the plot
+      const w = plot.maxX - plot.minX - 6.0;
+      const numRows = Math.max(5, Math.min(18, Math.floor((plot.maxZ - plot.minZ) / 5.2)));
+      for (let r = 0; r < numRows; r++) {
+        const frac = (r + 0.5) / numRows;
+        const zr = plot.minZ + 3.0 + frac * (plot.maxZ - plot.minZ - 6.0);
+        const yLeft = p0[1] * (1 - frac) + p3[1] * frac;
+        const yRight = p1[1] * (1 - frac) + p2[1] * frac;
+        const yMid = (yLeft + yRight) * 0.5 + 0.3;
+        const tiltZ = Math.atan2(yRight - yLeft, w);
+
+        const furrowMesh = new THREE.Mesh(
+          new THREE.BoxGeometry(w, 0.24, 1.85),
+          pIdx === 0 ? ridgeDarkMat : r % 2 === 0 ? sproutMat : ridgeDarkMat,
+        );
+        furrowMesh.position.set((plot.minX + plot.maxX) * 0.5, yMid, zr);
+        furrowMesh.rotation.z = tiltZ;
+        this.scene.add(furrowMesh);
+      }
+    }
+  }
+
+  private buildOsmRoadsAndDriveways(mapData: BootstrapResponse['map']): void {
     const nodes = new Map(mapData.roadNodes.map((n) => [n.id, n]));
     const positions: number[] = [];
     const colors: number[] = [];
 
-    const majorColor = new THREE.Color(0x4b6a8e);
-    const localColor = new THREE.Color(0x334b68);
+    const majorCol = new THREE.Color(0xada698);
+    const localCol = new THREE.Color(0xc5beb0);
+    const drivewayCol = new THREE.Color(0xd5cbb9);
 
     for (const edge of mapData.roadEdges) {
       const a = nodes.get(edge.fromNodeId);
@@ -190,11 +401,9 @@ export class VillageScene {
       const nz = (dx / len) * halfW;
       const ya = a.y + 0.22;
       const yb = b.y + 0.22;
-
       const isMajor = edge.highway === 'trunk' || edge.highway === 'primary' || edge.highway === 'secondary';
-      const col = isMajor ? majorColor : localColor;
+      const col = isMajor ? majorCol : localCol;
 
-      // Two triangles forming road ribbon
       const quad = [
         [a.x + nx, ya, a.z + nz],
         [a.x - nx, ya, a.z - nz],
@@ -209,217 +418,228 @@ export class VillageScene {
       }
     }
 
+    // Include all ~300 house driveways in the same single batched mesh!
+    for (const house of mapData.houses) {
+      const p0 = house.drivewayPolyline[0];
+      const p1 = house.drivewayPolyline[house.drivewayPolyline.length - 1];
+      const vx = p1[0] - p0[0];
+      const vz = p1[2] - p0[2];
+      const dlen = Math.hypot(vx, vz);
+      if (dlen < 0.2) continue;
+      const hw = house.drivewayWidthMeters * 0.5;
+      const nx = (-vz / dlen) * hw;
+      const nz = (vx / dlen) * hw;
+      const y0 = p0[1] + 0.24;
+      const y1 = p1[1] + 0.24;
+      const quad = [
+        [p0[0] + nx, y0, p0[2] + nz],
+        [p0[0] - nx, y0, p0[2] - nz],
+        [p1[0] + nx, y1, p1[2] + nz],
+        [p0[0] - nx, y0, p0[2] - nz],
+        [p1[0] - nx, y1, p1[2] - nz],
+        [p1[0] + nx, y1, p1[2] + nz],
+      ];
+      for (const v of quad) {
+        positions.push(v[0], v[1], v[2]);
+        colors.push(drivewayCol.r, drivewayCol.g, drivewayCol.b);
+      }
+    }
+
     const roadGeo = new THREE.BufferGeometry();
     roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     roadGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     roadGeo.computeVertexNormals();
     const roadMat = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.85,
-      metalness: 0.08,
+      roughness: 0.88,
+      metalness: 0.03,
       side: THREE.DoubleSide,
     });
     this.scene.add(new THREE.Mesh(roadGeo, roadMat));
   }
 
-  private buildBuildingsAndModelHouses(bootstrap: BootstrapResponse): void {
-    const { map, scenario } = bootstrap;
-    const houseByBldgId = new Map(map.houses.map((h) => [h.buildingId, h]));
-    const poiByBldgId = new Map(map.pois.map((p) => [p.buildingId, p]));
+  private buildInstancedVillageAndFacilities(
+    bootstrap: BootstrapResponse,
+    models: Record<ModelKey, LoadedMeshPrototype>,
+  ): void {
+    const { map } = bootstrap;
+    const dummy = new THREE.Object3D();
 
+    // 1. ~300 Model Houses via 4 InstancedMesh batches (exact match to collision BuildingBox!)
+    const houseKeys: ModelKey[] = ['house_01', 'house_02', 'house_03', 'house_04'];
+    const modelBldgs = map.buildings.filter((b) => b.isModelHouse);
+    const buckets: typeof modelBldgs[] = [[], [], [], []];
+    for (const bldg of modelBldgs) {
+      const v = Math.abs(bldg.houseVariant ?? 0) % 4;
+      buckets[v].push(bldg);
+    }
+
+    let houseTotal = 0;
+    for (let v = 0; v < 4; v++) {
+      const list = buckets[v];
+      if (list.length === 0) continue;
+      const proto = models[houseKeys[v]];
+      const inst = new THREE.InstancedMesh(proto.geometry, proto.material, list.length);
+      list.forEach((bldg, idx) => {
+        const w = bldg.maxX - bldg.minX;
+        const d = bldg.maxZ - bldg.minZ;
+        const cx = (bldg.minX + bldg.maxX) * 0.5;
+        const cz = (bldg.minZ + bldg.maxZ) * 0.5;
+        const yaw = bldg.yawRad ?? 0;
+        const quarterTurn = Math.round(yaw / (Math.PI * 0.5)) % 2 !== 0;
+        dummy.position.set(cx, bldg.baseY, cz);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.scale.set(quarterTurn ? d : w, bldg.heightMeters, quarterTurn ? w : d);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      this.scene.add(inst);
+      houseTotal += list.length;
+    }
+    this.instancedHouseCount = houseTotal;
+
+    // 2. ~420 Village Trees via 2 InstancedMesh batches (`tree_01.glb` & `tree_02.glb`)
+    const treeKeys: ModelKey[] = ['tree_01', 'tree_02'];
+    let treeTotal = 0;
+    const trees = map.trees ?? [];
+    for (let tv = 0; tv < 2; tv++) {
+      const tList = trees.filter((t) => Math.abs(t.variant) % 2 === tv);
+      if (tList.length === 0) continue;
+      const proto = models[treeKeys[tv]];
+      const inst = new THREE.InstancedMesh(proto.geometry, proto.material, tList.length);
+      tList.forEach((t, idx) => {
+        dummy.position.set(t.x, t.y, t.z);
+        dummy.rotation.set(0, t.yawRad, 0);
+        dummy.scale.set(t.scale, t.scale, t.scale);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx, dummy.matrix);
+      });
+      inst.instanceMatrix.needsUpdate = true;
+      this.scene.add(inst);
+      treeTotal += tList.length;
+    }
+    this.instancedTreeCount = treeTotal;
+
+    // 3. ~110 Streetlights via InstancedMesh (`streetlight.glb`)
+    const streetlights = map.streetlights ?? [];
+    if (streetlights.length > 0) {
+      const lampProto = models.streetlight;
+      const lampInst = new THREE.InstancedMesh(
+        lampProto.geometry,
+        lampProto.material,
+        streetlights.length,
+      );
+      streetlights.forEach((l, idx) => {
+        dummy.position.set(l.x, l.y, l.z);
+        dummy.rotation.set(0, l.yawRad, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        lampInst.setMatrixAt(idx, dummy.matrix);
+      });
+      lampInst.instanceMatrix.needsUpdate = true;
+      this.scene.add(lampInst);
+    }
+
+    // 4. Village Shuttle Stops (`stop.glb`)
+    for (const st of map.stops ?? []) {
+      const stopMesh = instantiatePrototypeMesh(models.stop);
+      stopMesh.position.set(st.x, st.y, st.z);
+      stopMesh.rotation.y = st.yawRad;
+      this.scene.add(stopMesh);
+    }
+
+    // 5. Key OSM Facilities (`hospital.glb`, `school.glb`, `terminal.glb`, `market.glb`) & Town Buildings
     const osmBldgMat = new THREE.MeshStandardMaterial({
-      color: 0x1e2c3e,
-      roughness: 0.78,
-      emissive: 0x09111d,
+      color: 0xe6ded0,
+      roughness: 0.82,
+      metalness: 0.02,
     });
-    const civicMat = new THREE.MeshStandardMaterial({
-      color: 0x2b3f59,
-      roughness: 0.65,
-      emissive: 0x102036,
-    });
-    const hospitalMat = new THREE.MeshStandardMaterial({
-      color: 0x364f6e,
-      roughness: 0.5,
-      emissive: 0x211824,
-    });
-    const modelHouseWallMat = new THREE.MeshStandardMaterial({
-      color: 0x2d3a4b,
-      roughness: 0.72,
-      emissive: 0x141b24,
-    });
-    const residentWallMat = new THREE.MeshStandardMaterial({
-      color: 0x3b4d63,
-      roughness: 0.6,
-      emissive: 0x242c1e,
-    });
-    const roofMat = new THREE.MeshStandardMaterial({
-      color: 0x1a2432,
-      roughness: 0.8,
-    });
-    const drivewayMat = new THREE.MeshStandardMaterial({
-      color: 0x4a5d73,
-      roughness: 0.75,
-      emissive: 0x14202e,
-      side: THREE.DoubleSide,
-    });
-
     for (const bldg of map.buildings) {
+      if (bldg.isModelHouse) continue;
       const w = bldg.maxX - bldg.minX;
       const d = bldg.maxZ - bldg.minZ;
       const cx = (bldg.minX + bldg.maxX) * 0.5;
       const cz = (bldg.minZ + bldg.maxZ) * 0.5;
 
-      if (bldg.isModelHouse) {
-        const house = houseByBldgId.get(bldg.id);
-        const isResident = Boolean(house?.isResidentHome);
-        const wallH = bldg.heightMeters * 0.68;
+      let facProto: LoadedMeshPrototype | null = null;
+      if (bldg.category === 'hospital' || bldg.category === 'public_health') {
+        facProto = models.hospital;
+      } else if (bldg.category === 'school' || bldg.category === 'civic') {
+        facProto = models.school;
+      } else if (bldg.category === 'terminal') {
+        facProto = models.terminal;
+      } else if (bldg.category === 'market') {
+        facProto = models.market;
+      }
 
-        const houseGroup = new THREE.Group();
-        const walls = new THREE.Mesh(
-          new THREE.BoxGeometry(w, wallH, d),
-          isResident ? residentWallMat : modelHouseWallMat,
-        );
-        walls.position.set(cx, bldg.baseY + wallH * 0.5, cz);
-
-        const roof = new THREE.Mesh(
-          new THREE.ConeGeometry(Math.max(w, d) * 0.74, bldg.heightMeters * 0.42, 4),
-          roofMat,
-        );
-        roof.rotation.y = Math.PI / 4;
-        roof.position.set(cx, bldg.baseY + wallH + bldg.heightMeters * 0.21, cz);
-
-        // Warm nocturnal porch/window glow
-        const winMesh = new THREE.Mesh(
-          new THREE.BoxGeometry(1.4, 1.0, 0.25),
-          new THREE.MeshBasicMaterial({ color: isResident ? 0xffcf75 : 0xdba55c }),
-        );
-        winMesh.position.set(cx + 1.5, bldg.baseY + 1.8, bldg.maxZ + 0.05);
-        houseGroup.add(walls, roof, winMesh);
-
-        if (house) {
-          // Visible front door + driveway connecting house door to OSM road
-          const [dx, dy, dz] = house.doorPoint;
-          const doorPivot = new THREE.Group();
-          doorPivot.position.set(dx, dy, dz);
-          const doorPanel = new THREE.Mesh(
-            new THREE.BoxGeometry(1.25, 2.1, 0.18),
-            new THREE.MeshStandardMaterial({
-              color: isResident ? 0x6cd4a0 : 0x8ba0b8,
-              emissive: isResident ? 0x1b4d34 : 0x101820,
-            }),
-          );
-          doorPanel.position.set(0.55, 1.05, 0);
-          doorPivot.add(doorPanel);
-          houseGroup.add(doorPivot);
-
-          if (isResident) {
-            this.residentDoorPivot = doorPivot;
-            const homeLight = new THREE.PointLight(0xffcb74, 24, 38);
-            homeLight.position.set(dx, dy + 3.6, dz);
-            houseGroup.add(homeLight);
-          }
-
-          // Render driveway ribbon from doorPoint to road connection node
-          const p0 = house.drivewayPolyline[0];
-          const p1 = house.drivewayPolyline[house.drivewayPolyline.length - 1];
-          const vx = p1[0] - p0[0];
-          const vz = p1[2] - p0[2];
-          const dlen = Math.hypot(vx, vz);
-          if (dlen > 0.2) {
-            const hw = house.drivewayWidthMeters * 0.5;
-            const nx = (-vz / dlen) * hw;
-            const nz = (vx / dlen) * hw;
-            const y0 = p0[1] + 0.26;
-            const y1 = p1[1] + 0.26;
-            const dGeo = new THREE.BufferGeometry();
-            dGeo.setAttribute(
-              'position',
-              new THREE.Float32BufferAttribute(
-                [
-                  p0[0] + nx, y0, p0[2] + nz,
-                  p0[0] - nx, y0, p0[2] - nz,
-                  p1[0] + nx, y1, p1[2] + nz,
-                  p0[0] - nx, y0, p0[2] - nz,
-                  p1[0] - nx, y1, p1[2] - nz,
-                  p1[0] + nx, y1, p1[2] + nz,
-                ],
-                3,
-              ),
-            );
-            dGeo.computeVertexNormals();
-            houseGroup.add(new THREE.Mesh(dGeo, drivewayMat));
-          }
-        }
-
-        this.scene.add(houseGroup);
+      if (facProto) {
+        const mesh = instantiatePrototypeMesh(facProto);
+        mesh.position.set(cx, bldg.baseY, cz);
+        mesh.scale.set(w, bldg.heightMeters, d);
+        this.scene.add(mesh);
       } else {
-        const poi = poiByBldgId.get(bldg.id);
-        const isNightHospital = poi?.id === scenario.hubs.nightHospitalPoiId;
-        const mat = isNightHospital ? hospitalMat : poi ? civicMat : osmBldgMat;
-        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, bldg.heightMeters, d), mat);
+        const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, bldg.heightMeters, d), osmBldgMat);
         mesh.position.set(cx, bldg.baseY + bldg.heightMeters * 0.5, cz);
         this.scene.add(mesh);
-
-        if (isNightHospital && poi) {
-          const erBeacon = new THREE.PointLight(0xf0786c, 42, 95);
-          erBeacon.position.set(cx, bldg.baseY + bldg.heightMeters + 5, cz);
-          this.scene.add(erBeacon);
-
-          const padRing = new THREE.Mesh(
-            new THREE.RingGeometry(2.6, 3.4, 24),
-            new THREE.MeshBasicMaterial({ color: 0x5ec2e6, side: THREE.DoubleSide }),
-          );
-          padRing.rotation.x = -Math.PI / 2;
-          padRing.position.set(poi.dronePadPoint[0], poi.dronePadPoint[1] + 0.32, poi.dronePadPoint[2]);
-          this.scene.add(padRing);
-        }
       }
     }
+  }
 
-    // Create floating pins for verified OSM key facilities + Resident Model Home + sample Model House badge
-    for (const poi of map.pois) {
-      const isHospital = poi.id === scenario.hubs.nightHospitalPoiId;
-      // Show key landmarks cleanly without visual clutter (Hospital, Terminal, Market, County Office, 1 Elem/High school, Health Center)
-      const featuredPoiIds = new Set([
-        'poi_goheung_general_hospital',
-        'poi_goheung_bus_terminal',
-        'poi_goheung_traditional_market',
-        'poi_goheung_dong_elementary',
-        'poi_goheung_high_school',
-        'poi_goheung_health_center',
-        'poi_goheung_county_office',
-      ]);
-      if (!featuredPoiIds.has(poi.id)) continue;
-
-      this.addPin({
-        worldPos: new THREE.Vector3(poi.x, poi.y + (isHospital ? 22 : 15), poi.z),
-        variant: isHospital ? 'hospital' : 'facility',
-        getText: (loc) => pickText(poi.name, loc),
-      });
-    }
-
+  private registerLandmarkPins(bootstrap: BootstrapResponse): void {
+    const { map, scenario } = bootstrap;
     const resHouse = map.houses.find((h) => h.isResidentHome);
     if (resHouse) {
       this.addPin({
         worldPos: new THREE.Vector3(
           resHouse.interiorPoint[0],
-          resHouse.interiorPoint[1] + 9.5,
+          resHouse.interiorPoint[1] + 6.2,
           resHouse.interiorPoint[2],
         ),
         variant: 'resident',
+        showInCloseView: true,
         getText: (loc) => pickText(resHouse.name, loc),
         getBadge: (loc) => pickText(resHouse.modelBadge, loc),
       });
     }
 
-    // Also badge sample village houses explicitly as "Model" / "모형" directly in the 3D view
-    const sampleModelHouses = map.houses.filter((h) => !h.isResidentHome).slice(0, 3);
-    for (const mh of sampleModelHouses) {
+    const field0 = (map.farmlands ?? [])[0];
+    if (field0) {
       this.addPin({
-        worldPos: new THREE.Vector3(mh.interiorPoint[0], mh.interiorPoint[1] + 7.2, mh.interiorPoint[2]),
-        variant: 'model',
-        getText: (loc) => pickText(mh.name, loc),
-        getBadge: (loc) => pickText(mh.modelBadge, loc),
+        worldPos: new THREE.Vector3(
+          field0.minX + (field0.maxX - field0.minX) * 0.65,
+          field0.baseY + 5.2,
+          (field0.minZ + field0.maxZ) * 0.5,
+        ),
+        variant: 'farmland',
+        showInCloseView: true,
+        getText: (loc) => pickText(field0.name, loc),
+        getBadge: field0.isModel ? (loc) => (loc === 'ko' ? '모형' : 'Model') : undefined,
+      });
+      this.addPin({
+        worldPos: new THREE.Vector3(-334, field0.baseY + 2.8, 382),
+        variant: 'resident',
+        showInCloseView: true,
+        getText: (loc) => (loc === 'ko' ? '자율 농기계 · 밭 갈기' : 'Autonomous Farm Machine · Tilling'),
+      });
+    }
+
+    const featuredPoiIds = new Set([
+      'poi_goheung_general_hospital',
+      'poi_goheung_bus_terminal',
+      'poi_goheung_traditional_market',
+      'poi_goheung_dong_elementary',
+      'poi_goheung_high_school',
+      'poi_goheung_county_office',
+    ]);
+    for (const poi of map.pois) {
+      if (!featuredPoiIds.has(poi.id)) continue;
+      const isHosp = poi.id === scenario.hubs.nightHospitalPoiId;
+      this.addPin({
+        worldPos: new THREE.Vector3(poi.x, poi.y + (isHosp ? 22 : 16), poi.z),
+        variant: isHosp ? 'hospital' : 'facility',
+        showInCloseView: false,
+        getText: (loc) => pickText(poi.name, loc),
       });
     }
   }
@@ -444,32 +664,43 @@ export class VillageScene {
   }
 
   public setSimulationSteps(steps: SimulationStep[]): void {
-    this.actors.setSteps(steps);
-    const openDoorStep = steps.find((s) => s.actorId === 'home_robot' && s.actionId === 'open_door');
-    this.doorOpenedAfterSec = openDoorStep ? openDoorStep.endSec : null;
+    this.pendingSteps = steps;
+    this.actors?.setSteps(steps);
   }
 
   public setClockSeconds(clockSec: number): void {
     this.currentClockSec = clockSec;
-    if (this.residentDoorPivot) {
-      const isOpen = this.doorOpenedAfterSec !== null && clockSec >= this.doorOpenedAfterSec - 3;
-      this.residentDoorPivot.rotation.y = isOpen ? -Math.PI * 0.45 : 0;
-    }
   }
 
-  public setCameraPreset(preset: CameraPreset): void {
+  public getCameraPreset(): CameraPreset {
+    return this.cameraPreset;
+  }
+
+  public setCameraPreset(preset: CameraPreset, instant = false): void {
     this.cameraPreset = preset;
-    if (preset === 'overview') {
-      this.camera.position.set(-280, 1280, 1680);
-      this.controls.target.set(220, 10, -240);
-    } else if (preset === 'resident') {
-      const p = this.residentFocusPos;
-      this.camera.position.set(p.x - 42, p.y + 38, p.z + 52);
-      this.controls.target.set(p.x + 4, p.y + 2, p.z - 4);
-    } else if (preset === 'hospital') {
-      const h = this.hospitalFocusPos;
-      this.camera.position.set(h.x - 85, h.y + 68, h.z + 95);
-      this.controls.target.set(h.x, h.y + 6, h.z);
+    const door = this.residentDoorPos;
+    const drv = this.residentDriveEndPos;
+    const fInsp = this.fieldInspectPos;
+    const fCtr = this.fieldCenterPos;
+
+    if (preset === 'home' || (preset === 'follow' && instant && this.currentClockSec <= 1.0)) {
+      // Eye-level morning view right in front of my house in Goheung!
+      this.camera.position.set(drv.x - 4.5, drv.y + 2.45, drv.z + 4.8);
+      this.controls.target.set(door.x + 3.2, door.y + 1.85, door.z - 1.2);
+    } else if (preset === 'field') {
+      // Human-level view right behind me at the field border watching the autonomous farm machine till rows!
+      const frame = this.actors?.updateAtClock(this.currentClockSec, 0);
+      const tPos = frame ? frame.tractorPos : fCtr;
+      this.camera.position.set(fInsp.x - 6.8, fInsp.y + 2.65, fInsp.z + 6.4);
+      this.controls.target.set(
+        fInsp.x * 0.35 + tPos.x * 0.65,
+        fInsp.y + 1.15,
+        fInsp.z * 0.35 + tPos.z * 0.65,
+      );
+    } else if (preset === 'map') {
+      // Elevated full Goheung-eup town map view
+      this.camera.position.set(-310, 960, 1280);
+      this.controls.target.set(-70, 12, 80);
     }
     this.controls.update();
   }
@@ -478,9 +709,10 @@ export class VillageScene {
     const w = this.renderer.domElement.clientWidth;
     const h = this.renderer.domElement.clientHeight;
     const temp = new THREE.Vector3();
+    const isMapMode = this.cameraPreset === 'map';
 
     for (const pin of this.pins) {
-      if (pin.variant === 'model' && this.camera.position.distanceTo(pin.worldPos) > 900) {
+      if (!isMapMode && !pin.showInCloseView && this.camera.position.distanceTo(pin.worldPos) > 420) {
         pin.el.style.display = 'none';
         continue;
       }
@@ -498,7 +730,7 @@ export class VillageScene {
 
   private handleResize = (): void => {
     const w = Math.max(320, this.container.clientWidth);
-    const h = Math.max(240, this.container.clientHeight);
+    const h = Math.max(260, this.container.clientHeight);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
@@ -507,12 +739,51 @@ export class VillageScene {
   private animate = (): void => {
     this.animId = requestAnimationFrame(this.animate);
     const phase = (performance.now() - this.startPerfMs) / 1000;
-    const followTarget = this.actors.updateAtClock(this.currentClockSec, phase);
+    const frameState = this.actors?.updateAtClock(this.currentClockSec, phase);
+    if (frameState && this.pins.length >= 3) {
+      // Pin index 2 is our dynamic Autonomous Farm Machine badge
+      const tracPin = this.pins[2];
+      if (tracPin && tracPin.getText('ko').includes('자율 농기계')) {
+        tracPin.worldPos.set(
+          frameState.tractorPos.x,
+          frameState.tractorPos.y + 2.6,
+          frameState.tractorPos.z,
+        );
+      }
+    }
 
-    if (this.cameraPreset === 'follow' && followTarget) {
-      this.controls.target.lerp(followTarget, 0.08);
-      const desiredCam = followTarget.clone().add(new THREE.Vector3(-58, 52, 68));
-      this.camera.position.lerp(desiredCam, 0.05);
+    if (this.cameraPreset === 'follow' && frameState) {
+      if (this.currentClockSec <= 1.2) {
+        // Stay framed warmly on my house front at the very start of the morning
+        const desiredPos = new THREE.Vector3(
+          this.residentDriveEndPos.x - 4.5,
+          this.residentDriveEndPos.y + 2.45,
+          this.residentDriveEndPos.z + 4.8,
+        );
+        const desiredTarget = new THREE.Vector3(
+          this.residentDoorPos.x + 3.2,
+          this.residentDoorPos.y + 1.85,
+          this.residentDoorPos.z - 1.2,
+        );
+        this.camera.position.lerp(desiredPos, 0.08);
+        this.controls.target.lerp(desiredTarget, 0.08);
+      } else {
+        // Follow "Me" near human eye-level, looking forward along my gaze / toward the field work!
+        const p = frameState.personPos;
+        const dir = frameState.personLookDir.lengthSq() > 0.01 ? frameState.personLookDir : new THREE.Vector3(1, 0, 0);
+        const right = new THREE.Vector3(-dir.z, 0, dir.x);
+        const desiredCam = p
+          .clone()
+          .addScaledVector(dir, -7.8)
+          .addScaledVector(right, 3.2)
+          .add(new THREE.Vector3(0, 2.55, 0));
+        const desiredLook =
+          this.currentClockSec >= 28
+            ? p.clone().lerp(frameState.tractorPos, 0.48).add(new THREE.Vector3(0, 1.35, 0))
+            : p.clone().addScaledVector(dir, 5.5).add(new THREE.Vector3(0, 1.45, 0));
+        this.camera.position.lerp(desiredCam, 0.06);
+        this.controls.target.lerp(desiredLook, 0.08);
+      }
     }
 
     this.controls.update();
