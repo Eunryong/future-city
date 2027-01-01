@@ -1,0 +1,354 @@
+{
+  "catalogVersion": "2027.01",
+  "products": [
+    {
+      "id": "health_watch",
+      "name": {
+        "en": "Health Watch",
+        "ko": "건강 시계"
+      },
+      "modelShape": "wrist_ring",
+      "canDo": [
+        {
+          "actionId": "detect_vital_anomaly",
+          "label": {
+            "en": "Detect body-state change and alert Village AI",
+            "ko": "몸 상태 변화 감지 및 마을 AI 알림"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical diagnosis or naming diseases",
+            "ko": "병명 진단"
+          }
+        },
+        {
+          "code": "physical_transport",
+          "label": {
+            "en": "Moving people or items",
+            "ko": "사람이나 물건 이동"
+          }
+        }
+      ],
+      "movementDomain": "stationary_wearable",
+      "speedKmh": {
+        "value": 0,
+        "basis": "fact",
+        "source": null,
+        "note": {
+          "en": "Worn on wrist; alert transmission time (5s) is an assumption.",
+          "ko": "손목 착용 기기(이동 없음, 신호 전송 5초는 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 0,
+          "perKmKrw": 0,
+          "monthlyReferenceNote": {
+            "en": "2027 hardware retail exists (Fact); 2035 zero marginal alert fee in Ideal version is an Assumption.",
+            "ko": "2027년 상용 기기 출시(사실), 2035년 이상 버전 알림 1회 추가 비용 0원(가정)"
+          },
+          "basis": "assumption",
+          "source": null
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "Sleep biosignal analysis already shipping on consumer smartwatches in early 2027 (Fact).",
+          "ko": "수면 중 생체 신호 분석 기능 상용화 (사실)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "Automatic link to Goheung Village AI in 2035 is an Assumption.",
+          "ko": "고흥 마을 AI와 자동 연동된다는 점은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "Newsis — Smartwatch sleep biosignal analysis",
+              "ko": "뉴시스 — 갤럭시 워치의 수면 중 생체 신호 분석"
+            },
+            "url": "https://www.newsis.com/view/NISX20260709_0003702892"
+          }
+        ]
+      }
+    },
+    {
+      "id": "home_robot",
+      "name": {
+        "en": "Home Helper Robot",
+        "ko": "가정용 로봇"
+      },
+      "modelShape": "biped_capsule",
+      "canDo": [
+        {
+          "actionId": "open_door",
+          "label": {
+            "en": "Unlock and open the resident's front door",
+            "ko": "주민 집 현관문 열기"
+          }
+        },
+        {
+          "actionId": "assist_walking",
+          "label": {
+            "en": "Support the resident from indoors through the door to the driveway",
+            "ko": "집 안에서 현관문·진입로까지 주민 부축 이동"
+          }
+        },
+        {
+          "actionId": "carry_items",
+          "label": {
+            "en": "Pick up delivered relief kit on the driveway and bring it to the resident",
+            "ko": "진입로에 도착한 구호 물품 옮기기"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical diagnosis or treatment",
+            "ko": "진료 및 병명 진단"
+          }
+        },
+        {
+          "code": "lift_person_on_stairs",
+          "label": {
+            "en": "Carrying a person up or down stairs",
+            "ko": "계단에서 사람 들기"
+          }
+        },
+        {
+          "code": "leave_home_driveway_zone",
+          "label": {
+            "en": "Leaving the resident's home interior, door, and driveway",
+            "ko": "주민의 집 안·문·진입로 밖으로 벗어나기"
+          }
+        }
+      ],
+      "movementDomain": "resident_home_and_driveway_only",
+      "speedKmh": {
+        "value": 3.6,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Careful indoor/driveway walking support speed (1.0 m/s, Assumption).",
+          "ko": "실내·진입로 안전 부축 보행 속도 시속 3.6km (초속 1.0m, 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 300,
+          "perKmKrw": 0,
+          "monthlyReferenceNote": {
+            "en": "Early 2027 first deliveries priced at $499/month (Fact); 2035 Ideal per-assist energy/service cost of 300 KRW is an Assumption.",
+            "ko": "2027년 초 첫 배송 월 499달러(사실), 2035년 이상 버전 1회 작동 비용 300원(가정)"
+          },
+          "basis": "assumption",
+          "source": {
+            "title": {
+              "en": "Robot News — 1X NEO first delivery at $499/month",
+              "ko": "로봇신문 — 1X NEO 첫 배송 시작, 월 499달러"
+            },
+            "url": "https://www.irobotnews.com/news/articleView.html?idxno=50353"
+          }
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "First consumer home robot deliveries started in early 2027 at $499/month (Fact).",
+          "ko": "2027년 초 첫 배송 시작, 월 499달러 (사실)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "Affordable household adoption in Goheung by 2035 is an Assumption.",
+          "ko": "2035년 고흥 농어촌 가정 보급은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "Robot News — 1X NEO first delivery at $499/month",
+              "ko": "로봇신문 — 1X NEO 첫 배송 시작, 월 499달러"
+            },
+            "url": "https://www.irobotnews.com/news/articleView.html?idxno=50353"
+          }
+        ]
+      }
+    },
+    {
+      "id": "delivery_drone",
+      "name": {
+        "en": "Delivery Drone",
+        "ko": "배송 드론"
+      },
+      "modelShape": "quad_rotor",
+      "canDo": [
+        {
+          "actionId": "deliver_relief_kit",
+          "label": {
+            "en": "Deliver emergency relief & warming supplies by air",
+            "ko": "응급 보온·구호 물품 및 상비 물품 항공 배송"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "transport_person",
+          "label": {
+            "en": "Transporting a person",
+            "ko": "사람 이송"
+          }
+        },
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical diagnosis",
+            "ko": "병명 진단"
+          }
+        }
+      ],
+      "movementDomain": "airspace_avoiding_buildings",
+      "speedKmh": {
+        "value": 54.0,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Cruise flight speed 54 km/h (15 m/s) + 15s takeoff/landing pad clearance (Assumption).",
+          "ko": "순항 비행 시속 54km (초속 15m) 및 이착륙 안전 기동 15초 (가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 700,
+          "perKmKrw": 180,
+          "monthlyReferenceNote": {
+            "en": "2035 Ideal version public drone dispatch fee (700 KRW base + 180 KRW/km) is an Assumption.",
+            "ko": "2035년 이상 버전 공공 드론 배송 비용(기본 700원 + km당 180원, 가정)"
+          },
+          "basis": "assumption",
+          "source": null
+        }
+      },
+      "availability": {
+        "availableFromYear": 2027,
+        "yearBasis": "fact",
+        "yearNote": {
+          "en": "Goheung already operates 4 drone delivery hubs and 15 delivery points (Fact).",
+          "ko": "고흥에서 드론 배송 거점 4곳·배달점 15곳 운영 중 (사실)"
+        },
+        "regionalBasis": "fact",
+        "regionalNote": {
+          "en": "Drone delivery hubs are verified in Goheung (Fact); 24h automated night dispatch in 2035 is an Assumption.",
+          "ko": "고흥 드론 배송 거점 운영(사실), 2035년 심야 자동 출동은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "NBN News — Goheung operates 4 drone delivery hubs and 15 spots",
+              "ko": "내외경제TV — 고흥 드론 배송 거점 4곳, 배달점 15곳 운영"
+            },
+            "url": "http://www.nbnnews.co.kr/news/articleView.html?idxno=1024870"
+          }
+        ]
+      }
+    },
+    {
+      "id": "autonomous_car",
+      "name": {
+        "en": "Autonomous Vehicle",
+        "ko": "무인차"
+      },
+      "modelShape": "rounded_pod",
+      "canDo": [
+        {
+          "actionId": "pickup_at_home",
+          "label": {
+            "en": "Drive along roads to the resident's driveway",
+            "ko": "호출 시 도로를 따라 주민 집 진입로 앞까지 오기"
+          }
+        },
+        {
+          "actionId": "transport_to_hospital",
+          "label": {
+            "en": "Transport the resident on roads to the 24h emergency hospital",
+            "ko": "도로를 따라 24시간 응급 병원(고흥종합병원)까지 주민 이송"
+          }
+        }
+      ],
+      "cannotDo": [
+        {
+          "code": "off_road_driving",
+          "label": {
+            "en": "Driving where there is no road",
+            "ko": "길이 없는 곳 주행"
+          }
+        },
+        {
+          "code": "enter_building_or_driveway",
+          "label": {
+            "en": "Entering buildings or narrow house interiors",
+            "ko": "건물 통과 및 실내 진입"
+          }
+        },
+        {
+          "code": "medical_diagnosis",
+          "label": {
+            "en": "Medical diagnosis",
+            "ko": "병명 진단"
+          }
+        }
+      ],
+      "movementDomain": "road_network_only",
+      "speedKmh": {
+        "value": 36.0,
+        "basis": "assumption",
+        "source": null,
+        "note": {
+          "en": "Night town road speed 36 km/h (10 m/s, Assumption).",
+          "ko": "읍내 야간 안전 주행 평균 속도 시속 36km (초속 10m, 가정)"
+        }
+      },
+      "costPolicy": {
+        "ideal": {
+          "perUseKrw": 1200,
+          "perKmKrw": 250,
+          "monthlyReferenceNote": {
+            "en": "2035 Ideal version shared rural robotaxi fare (1,200 KRW base + 250 KRW/km) is an Assumption.",
+            "ko": "2035년 이상 버전 농어촌 공유 무인차 요금(기본 1,200원 + km당 250원, 가정)"
+          },
+          "basis": "assumption",
+          "source": null
+        }
+      },
+      "availability": {
+        "availableFromYear": 2028,
+        "yearBasis": "plan",
+        "yearNote": {
+          "en": "2027 pilot in Gwangju, with transition to unmanned robotaxi planned from 2028 (Plan — Gwangju).",
+          "ko": "광주 실증 후 2028년부터 로보택시 전환 예정 (계획 — 광주)"
+        },
+        "regionalBasis": "assumption",
+        "regionalNote": {
+          "en": "2028 is Gwangju's plan; availability in Goheung by 2035 is an Assumption.",
+          "ko": "2028년은 광주의 계획이며, 고흥에서 쓸 수 있다는 것은 가정"
+        },
+        "sources": [
+          {
+            "title": {
+              "en": "Rapportian — Gwangju autonomous pilot & 2028 robotaxi plan",
+              "ko": "라포르시안 — 올해 광주 실증, 2028년부터 로보택시 전환 계획"
+            },
+            "url": "https://www.rapportian.com/news/articleView.html?idxno=243804"
+          }
+        ]
+      }
+    }
+  ]
+}
