@@ -1,5 +1,5 @@
 {
-  "catalogVersion": "2027.01",
+  "catalogVersion": "2027.02",
   "products": [
     {
       "id": "health_watch",
@@ -11,6 +11,7 @@
       "canDo": [
         {
           "actionId": "detect_vital_anomaly",
+          "essentialForDeparture": true,
           "label": {
             "en": "Detect body-state change and alert Village AI",
             "ko": "몸 상태 변화 감지 및 마을 AI 알림"
@@ -88,6 +89,7 @@
       "canDo": [
         {
           "actionId": "open_door",
+          "essentialForDeparture": true,
           "label": {
             "en": "Unlock and open the resident's front door",
             "ko": "주민 집 현관문 열기"
@@ -95,15 +97,17 @@
         },
         {
           "actionId": "assist_walking",
+          "essentialForDeparture": true,
           "label": {
-            "en": "Support the resident from indoors through the door to the driveway",
-            "ko": "집 안에서 현관문·진입로까지 주민 부축 이동"
+            "en": "Support an ambulatory resident from indoors through the door to the driveway",
+            "ko": "걸을 수 있는 주민을 집 안에서 현관문·진입로까지 부축 이동"
           }
         },
         {
           "actionId": "carry_items",
+          "essentialForDeparture": false,
           "label": {
-            "en": "Pick up delivered relief kit on the driveway and bring it to the resident",
+            "en": "Pick up delivered relief kit on the driveway and bring it to the door",
             "ko": "진입로에 도착한 구호 물품 옮기기"
           }
         }
@@ -114,6 +118,13 @@
           "label": {
             "en": "Medical diagnosis or treatment",
             "ko": "진료 및 병명 진단"
+          }
+        },
+        {
+          "code": "lift_person",
+          "label": {
+            "en": "Lifting or carrying a person who cannot stand",
+            "ko": "사람 들기 (일어설 수 없는 주민 들어 올리기 불가)"
           }
         },
         {
@@ -192,9 +203,10 @@
       "canDo": [
         {
           "actionId": "deliver_relief_kit",
+          "essentialForDeparture": false,
           "label": {
-            "en": "Deliver emergency relief & warming supplies by air",
-            "ko": "응급 보온·구호 물품 및 상비 물품 항공 배송"
+            "en": "Deliver optional warming blanket & comfort supplies by air",
+            "ko": "보온 담요·구호 물품 항공 배송 (선택 보조 행동)"
           }
         }
       ],
@@ -269,6 +281,7 @@
       "canDo": [
         {
           "actionId": "pickup_at_home",
+          "essentialForDeparture": true,
           "label": {
             "en": "Drive along roads to the resident's driveway",
             "ko": "호출 시 도로를 따라 주민 집 진입로 앞까지 오기"
@@ -276,8 +289,9 @@
         },
         {
           "actionId": "transport_to_hospital",
+          "essentialForDeparture": true,
           "label": {
-            "en": "Transport the resident on roads to the 24h emergency hospital",
+            "en": "Transport an ambulatory resident on roads to the 24h emergency hospital",
             "ko": "도로를 따라 24시간 응급 병원(고흥종합병원)까지 주민 이송"
           }
         }
